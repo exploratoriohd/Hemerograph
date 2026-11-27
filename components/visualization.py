@@ -154,12 +154,22 @@ def corregir_colores_placeholder_streamlit(fig, paleta_real=None):
     }
 
     for trace in fig.data:
+        # getattr(..., 'color', None) dos veces: algunos tipos de traza (p. ej.
+        # choropleth, usado en los mapas) no tienen 'marker.color'/'line.color'
+        # en absoluto -- acceder directo lanzaría AttributeError. Y el valor,
+        # cuando existe, puede ser una lista/array (escala de color continua
+        # por punto) en vez de un string: isinstance(..., str) evita que
+        # `in mapa_reemplazo` explote con un TypeError (unhashable type) en
+        # ese caso, que de todas formas nunca es el placeholder que buscamos.
         marker = getattr(trace, 'marker', None)
-        if marker is not None and marker.color in mapa_reemplazo:
-            trace.marker.color = mapa_reemplazo[marker.color]
+        color_marker = getattr(marker, 'color', None)
+        if isinstance(color_marker, str) and color_marker in mapa_reemplazo:
+            trace.marker.color = mapa_reemplazo[color_marker]
+
         line = getattr(trace, 'line', None)
-        if line is not None and line.color in mapa_reemplazo:
-            trace.line.color = mapa_reemplazo[line.color]
+        color_linea = getattr(line, 'color', None)
+        if isinstance(color_linea, str) and color_linea in mapa_reemplazo:
+            trace.line.color = mapa_reemplazo[color_linea]
 
     return fig
 
