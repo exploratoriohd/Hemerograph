@@ -20,9 +20,12 @@ pip install -r requirements.txt
 
 # Ejecutar la aplicación (localhost:8501 por defecto)
 streamlit run app.py
+
+# Ejecutar los tests (pytest, agregado para la lógica de agregación de components/data_processing*.py)
+pytest
 ```
 
-No hay actualmente comandos de test, lint o build configurados (ver `ROADMAP.md`, deuda técnica — no hay `pytest`, no hay CI). Si se agregan, documentarlos aquí.
+No hay lint ni build configurados (ver `ROADMAP.md`, deuda técnica — no hay CI). `pytest` cubre por ahora solo las funciones puras de agregación en `components/data_processing*.py`; no hay tests de las vistas ni de las figuras de Plotly.
 
 ## Arquitectura
 

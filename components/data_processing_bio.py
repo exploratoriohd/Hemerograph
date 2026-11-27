@@ -174,6 +174,50 @@ def crear_dataset_unico(combined_dataset, datos_biograficos):
         # traceback.print_exc()
         raise
 
+def calcular_resumen_pictograma(df, col_colaborador='Colaborador', col_sexo='Sexo', etiquetas_anonimos=None):
+    """
+    Calcula los conteos base para el pictograma de resumen del corpus: total de
+    entradas, entradas con/sin autor identificado, y desglose por sexo (entradas
+    y colaboradores únicos), en el orden en que deben mostrarse.
+
+    Args:
+        df (pd.DataFrame): DataFrame filtrado sobre el que calcular el resumen.
+        col_colaborador (str): Nombre de la columna del colaborador.
+        col_sexo (str): Nombre de la columna de sexo (viene de los datos biográficos).
+        etiquetas_anonimos (list): Etiquetas que identifican colaboraciones anónimas.
+
+    Returns:
+        dict: {categoría: valor}, en el orden Total entradas, Con autor, Anónimas,
+              Escritas hombre, Escritas mujer, Autores, Autoras.
+    """
+    if etiquetas_anonimos is None:
+        etiquetas_anonimos = []
+
+    es_anonimo = df[col_colaborador].isin(etiquetas_anonimos)
+
+    resultado = {
+        'Total entradas': len(df),
+        'Con autor': int((~es_anonimo).sum()),
+        'Anónimas': int(es_anonimo.sum()),
+        'Escritas hombre': 0,
+        'Escritas mujer': 0,
+        'Autores': 0,
+        'Autoras': 0,
+    }
+
+    if col_sexo in df.columns:
+        sexo_normalizado = df[col_sexo].astype(str).str.strip().str.upper()
+        es_hombre = sexo_normalizado.str.startswith('M') & ~es_anonimo
+        es_mujer = sexo_normalizado.str.startswith('F') & ~es_anonimo
+
+        resultado['Escritas hombre'] = int(es_hombre.sum())
+        resultado['Escritas mujer'] = int(es_mujer.sum())
+        resultado['Autores'] = int(df.loc[es_hombre, col_colaborador].nunique())
+        resultado['Autoras'] = int(df.loc[es_mujer, col_colaborador].nunique())
+
+    return resultado
+
+
 # def convertir_csv(df):
 #     return df.to_csv(index=False).encode("utf-8")
 

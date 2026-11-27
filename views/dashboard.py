@@ -3,15 +3,36 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 from components.data_processing import *
+from components.data_processing_bio import calcular_resumen_pictograma
 from components.visualization import (
-    crear_grafico_conexiones, 
-    crear_grafico_frecuencia, 
+    crear_grafico_conexiones,
+    crear_grafico_frecuencia,
     crear_grafico_evolucion,
-    crear_grafico_barras_apiladas_h
+    crear_grafico_barras_apiladas_h,
+    crear_grafico_pictograma,
+    crear_grafico_cronologia_revistas,
+    mostrar_descargas_estaticas,
+    aplicar_estilo_legible,
+    mostrar_descarga_publicacion,
+    COLOR_BORDE_RESALTADO,
+    resaltar_etiqueta_eje,
+    corregir_colores_placeholder_streamlit
 )
 
 # --- CONSTANTES ---
 ETIQUETAS_ANONIMOS = ["Anónimo", "Anonymous", "n.I.", "Redacción"]
+
+# Normalización opcional de títulos largos a nombres cortos, para el gráfico
+# de cronología de revistas (eje "Revista"). Vacío por defecto: el título
+# completo se usa tal cual. Ojo al rellenarlo: valores que parecen la misma
+# revista pueden ser títulos distintos en los datos crudos (p. ej. "Revista
+# Contemporánea" vs. "Revista Contemporánea. Publicación mensual") — decidir
+# si son la misma revista antes de mapearlos al mismo nombre corto.
+TITULOS_CORTOS_REVISTAS = {}
+
+# Bandas de contexto histórico opcionales para el gráfico de cronología,
+# como (año_inicio, año_fin, etiqueta). Vacía por defecto.
+BANDAS_CONTEXTO_HISTORICO_REVISTAS = []
 
 st.set_page_config(page_title="Hemerograph - Dashboard de visualización", layout="wide")
 st.title("📊 Dashboard integrado: visualización de datos de revistas culturales y literarias")
@@ -162,6 +183,179 @@ else:
     # --- AQUÍ COMENZAREMOS A AÑADIR LOS GRÁFICOS PASO A PASO ---
     st.markdown("### Área de visualizaciones")
 
+    # --- PASO 0: RESUMEN GENERAL DEL CORPUS (PICTOGRAMA) ---
+    st.markdown("---")
+    st.subheader("0. Resumen general del corpus")
+
+    if 'Colaborador' in df_filtrado.columns and bio_data_disponible and 'Sexo' in df_filtrado.columns:
+        try:
+            resumen_corpus = calcular_resumen_pictograma(
+                df_filtrado,
+                col_colaborador='Colaborador',
+                col_sexo='Sexo',
+                etiquetas_anonimos=ETIQUETAS_ANONIMOS
+            )
+
+            escala_pictograma = st.slider(
+                "Unidades representadas por cada punto:",
+                min_value=10,
+                max_value=500,
+                value=100,
+                step=10,
+                key="slider_escala_pictograma",
+                help="Controla a cuántas entradas equivale cada punto del pictograma."
+            )
+
+            fig_resumen_corpus = crear_grafico_pictograma(resumen_corpus, escala=escala_pictograma)
+            if fig_resumen_corpus:
+                st.plotly_chart(fig_resumen_corpus, use_container_width=True)
+                mostrar_descarga_publicacion(fig_resumen_corpus, clave="resumen_corpus")
+            else:
+                st.info("No hay datos suficientes para generar el resumen del corpus.")
+        except Exception as e:
+            st.error(f"Error al generar el resumen general del corpus: {e}")
+            st.exception(e)
+    else:
+        st.info("Este resumen requiere datos biográficos integrados (columna 'Sexo'). Actívalo desde la página de 'Inicio' para verlo.")
+
+    # --- CRONOLOGÍA: VIGENCIA DE LAS REVISTAS (acompaña el resumen general) ---
+    st.markdown("#### Cronología: vigencia de las revistas")
+    fig_cronologia_revistas = None  # Inicializada antes del try para evitar NameError si el bloque falla
+
+    if 'Revista' in df_filtrado.columns and columna_fecha in df_filtrado.columns:
+        try:
+            n_fechas_invalidas_cronologia = contar_registros_fecha_invalida(df_filtrado, col_fecha=columna_fecha)
+            if n_fechas_invalidas_cronologia:
+                st.caption(f"⚠️ {n_fechas_invalidas_cronologia} registro(s) con fecha no interpretable, excluidos de este gráfico.")
+
+            col_umbral_huecos, col_marcas_numeros, col_titulos_cortos = st.columns(3)
+            umbral_huecos_anios = col_umbral_huecos.number_input(
+                "Umbral de huecos (años):",
+                min_value=1, max_value=20, value=3, step=1,
+                key="umbral_huecos_cronologia",
+                help="Periodos sin ninguna revista activa, de al menos esta duración, se resaltan en el gráfico."
+            )
+            mostrar_marcas_numeros_cronologia = col_marcas_numeros.checkbox(
+                "Marcar números registrados", value=True, key="cb_marcas_numeros_cronologia"
+            )
+            usar_titulos_cortos_cronologia = col_titulos_cortos.checkbox(
+                "Usar títulos cortos", value=bool(TITULOS_CORTOS_REVISTAS), key="cb_titulos_cortos_cronologia",
+                help="Se definen en TITULOS_CORTOS_REVISTAS, al inicio de este archivo." if TITULOS_CORTOS_REVISTAS
+                     else "Diccionario TITULOS_CORTOS_REVISTAS vacío: no hay títulos cortos definidos todavía.",
+                disabled=not TITULOS_CORTOS_REVISTAS,
+            )
+            titulos_cortos_a_aplicar = TITULOS_CORTOS_REVISTAS if usar_titulos_cortos_cronologia else None
+
+            vigencia_revistas = calcular_vigencia_revistas(
+                df_filtrado,
+                col_revista='Revista',
+                col_fecha=columna_fecha,
+                col_fasciculo='Fascículo',
+                titulos_cortos=titulos_cortos_a_aplicar,
+            )
+            numeros_revistas = calcular_numeros_por_revista(
+                df_filtrado,
+                col_revista='Revista',
+                col_fecha=columna_fecha,
+                titulos_cortos=titulos_cortos_a_aplicar,
+            )
+            # Los huecos se calculan sobre el corpus COMPLETO (tras los filtros de
+            # la barra lateral), no sobre el subconjunto que los filtros de abajo
+            # terminen mostrando: "sin revistas en el corpus" debe seguir siendo
+            # una afirmación sobre el corpus real, no un artefacto de qué revistas
+            # se decidió mostrar en pantalla.
+            huecos_corpus_revistas = calcular_huecos_corpus(vigencia_revistas, min_anios=umbral_huecos_anios)
+
+            # --- Acotar revistas mostradas (útil con corpus grandes, 40+ revistas) ---
+            vigencia_revistas_mostrar = vigencia_revistas
+            if not vigencia_revistas.empty:
+                with st.expander(f"🔍 Acotar revistas mostradas ({len(vigencia_revistas)} en total)", expanded=False):
+                    col_rango_numeros, col_rango_decadas = st.columns(2)
+
+                    max_numeros_disponible = int(vigencia_revistas['Números'].max())
+                    if max_numeros_disponible > 1:
+                        rango_numeros_sel = col_rango_numeros.slider(
+                            "Número de fascículos registrados:",
+                            min_value=1, max_value=max_numeros_disponible,
+                            value=(1, max_numeros_disponible),
+                            key="rango_numeros_cronologia",
+                            help="P. ej. 1–12 para aislar revistas efímeras/pequeñas, o el extremo superior para las más prolíficas."
+                        )
+                    else:
+                        rango_numeros_sel = (1, max_numeros_disponible)
+                        col_rango_numeros.caption("Todas las revistas tienen 1 número registrado.")
+
+                    decada_min_corpus = (vigencia_revistas['Fecha Inicio'].min().year // 10) * 10
+                    decada_max_corpus = (vigencia_revistas['Fecha Fin'].max().year // 10) * 10
+                    if decada_min_corpus < decada_max_corpus:
+                        rango_decadas_sel = col_rango_decadas.slider(
+                            "Rango de décadas:",
+                            min_value=decada_min_corpus, max_value=decada_max_corpus,
+                            value=(decada_min_corpus, decada_max_corpus), step=10,
+                            key="rango_decadas_cronologia",
+                            help="Muestra solo revistas cuya vigencia se solapa con estas décadas (no recorta su barra)."
+                        )
+                    else:
+                        rango_decadas_sel = (decada_min_corpus, decada_max_corpus)
+                        col_rango_decadas.caption("Todas las revistas caen en la misma década.")
+
+                    fecha_decada_desde = pd.Timestamp(year=rango_decadas_sel[0], month=1, day=1)
+                    fecha_decada_hasta = pd.Timestamp(year=rango_decadas_sel[1] + 10, month=1, day=1)
+
+                    vigencia_revistas_mostrar = vigencia_revistas[
+                        vigencia_revistas['Números'].between(rango_numeros_sel[0], rango_numeros_sel[1])
+                        & (vigencia_revistas['Fecha Fin'] >= fecha_decada_desde)
+                        & (vigencia_revistas['Fecha Inicio'] < fecha_decada_hasta)
+                    ]
+
+                    if len(vigencia_revistas_mostrar) < len(vigencia_revistas):
+                        st.caption(
+                            f"Mostrando {len(vigencia_revistas_mostrar)} de {len(vigencia_revistas)} revistas según los filtros de arriba. "
+                            "Los huecos marcados reflejan el corpus completo, no esta selección."
+                        )
+
+            numeros_revistas_mostrar = (
+                numeros_revistas[numeros_revistas['Revista'].isin(vigencia_revistas_mostrar['Revista'])]
+                if not numeros_revistas.empty else numeros_revistas
+            )
+
+            fig_cronologia_revistas = crear_grafico_cronologia_revistas(
+                vigencia_revistas_mostrar,
+                numeros_revistas_mostrar,
+                huecos=huecos_corpus_revistas,
+                contexto=BANDAS_CONTEXTO_HISTORICO_REVISTAS,
+                col_fecha=columna_fecha,
+                mostrar_marcas_numeros=mostrar_marcas_numeros_cronologia,
+            )
+
+            if fig_cronologia_revistas:
+                st.plotly_chart(fig_cronologia_revistas, use_container_width=True)
+
+                st.caption("📥 Descargas para publicación")
+                mostrar_descarga_publicacion(fig_cronologia_revistas, clave="cronologia_revistas")
+                mostrar_descargas_estaticas(fig_cronologia_revistas, clave="cronologia_revistas", scale=3)
+
+                csv_vigencia_revistas = preparar_csv_para_descarga(vigencia_revistas_mostrar)
+                if csv_vigencia_revistas:
+                    st.download_button(
+                        "Descargar tabla de vigencia como CSV",
+                        data=csv_vigencia_revistas,
+                        file_name="vigencia_revistas.csv",
+                        mime="text/csv",
+                        key="dl_csv_vigencia_revistas"
+                    )
+            elif vigencia_revistas.empty:
+                st.info("No hay suficientes fechas válidas para calcular la vigencia de las revistas.")
+            else:
+                st.info("Ninguna revista coincide con los filtros de 'Acotar revistas mostradas'. Ajusta los rangos de arriba.")
+        except Exception as e:
+            st.error(f"Error al generar la cronología de las revistas: {e}")
+            st.exception(e)
+    else:
+        st.info(f"Esta visualización requiere las columnas 'Revista' y '{columna_fecha}'.")
+
+    # --- FIN PASO 0 ---
+
 # --- PASO 1: GRÁFICO DE FRECUENCIA DE COLABORADORES APILADO POR TIPOLOGÍA TEXTUAL ---
     st.markdown("---") # Separador visual
     st.subheader("1. Colaboradores más activos y sus tipologías textuales")
@@ -276,6 +470,13 @@ else:
                             barmode='stack'
                         )
 
+                        # Streamlit sustituye, solo en su propio navegador, los colores por
+                        # defecto de esta figura (ver corregir_colores_placeholder_streamlit).
+                        # Los resolvemos aquí mismo para que el cálculo de contraste del
+                        # contorno de resaltado (más abajo) trabaje sobre el color real, no
+                        # sobre el marcador interno que Streamlit todavía no ha traducido.
+                        corregir_colores_placeholder_streamlit(fig_colab_tipologia)
+
                         # Ajustar el layout para que el colaborador con más frecuencia esté arriba
                         fig_colab_tipologia.update_layout(
                             yaxis={'categoryorder': 'total ascending'}, # Ordena las barras por la frecuencia
@@ -284,16 +485,25 @@ else:
                         )
 
                         # Resaltar visualmente al colaborador seleccionado con un contorno en sus barras.
-                        # No se usa color de relleno porque el color ya codifica la Tipología.
+                        # No se usa color de relleno porque el color ya codifica la Tipología. El
+                        # contorno es siempre oscuro (ver COLOR_BORDE_RESALTADO): la mitad de su
+                        # trazo linda con el fondo blanco del gráfico, así que un contorno claro
+                        # sería invisible ahí sin importar qué tan oscuro sea el relleno resaltado.
                         if colaborador_a_resaltar_tipologia:
-                            color_resaltado = '#ff7f0e'
                             for trace in fig_colab_tipologia.data:
                                 anchos = [3 if y == colaborador_a_resaltar_tipologia else 0 for y in trace.y]
-                                colores = [color_resaltado if y == colaborador_a_resaltar_tipologia else 'rgba(0,0,0,0)' for y in trace.y]
+                                colores = [COLOR_BORDE_RESALTADO if y == colaborador_a_resaltar_tipologia else 'rgba(0,0,0,0)' for y in trace.y]
                                 trace.marker.line.width = anchos
                                 trace.marker.line.color = colores
 
+                            # Refuerzo adicional: el nombre del colaborador resaltado también se
+                            # pone en negrita en el eje, sin depender de ningún color.
+                            orden_ascendente_tipologia = list(reversed(list(top_colaboradores_nombres)))
+                            resaltar_etiqueta_eje(fig_colab_tipologia, orden_ascendente_tipologia, colaborador_a_resaltar_tipologia, eje='y')
+
+                        aplicar_estilo_legible(fig_colab_tipologia)
                         st.plotly_chart(fig_colab_tipologia, use_container_width=True)
+                        mostrar_descarga_publicacion(fig_colab_tipologia, clave="colaboradores_tipologia")
                     else:
                         st.info("No hay suficientes datos para mostrar el gráfico de frecuencia de colaboradores por tipología con los filtros y selecciones actuales.")
                 else:
@@ -376,6 +586,7 @@ else:
                 
                 if fig_conexiones:
                     st.plotly_chart(fig_conexiones, use_container_width=True)
+                    mostrar_descarga_publicacion(fig_conexiones, clave="colaboradores_conectados")
                 else:
                     st.info("No hay datos para mostrar en el gráfico de conexiones con la selección actual.")
             
@@ -432,6 +643,7 @@ else:
                     )
                     if fig_tipologias:
                         st.plotly_chart(fig_tipologias, use_container_width=True)
+                        mostrar_descarga_publicacion(fig_tipologias, clave="tipologias_populares")
                 # Si num_top_tipologias es 0, no se hace nada, lo cual es correcto.
             
             else:
@@ -489,6 +701,7 @@ else:
 
                     if fig_evolucion:
                         st.plotly_chart(fig_evolucion, use_container_width=True)
+                        mostrar_descarga_publicacion(fig_evolucion, clave="evolucion_tipologias")
                     else:
                         st.info("No hay datos para mostrar en el gráfico de evolución con las tipologías seleccionadas.")
                 else:
@@ -553,7 +766,9 @@ else:
                             key="slider_top_traductores_v2"
                         )
                     fig_traductores = crear_grafico_frecuencia(df_traductores_filtrado, num_top_traductores, 'Traductor', 'Frecuencia', f"Top {num_top_traductores} Traductores")
-                    if fig_traductores: st.plotly_chart(fig_traductores, use_container_width=True)
+                    if fig_traductores:
+                        st.plotly_chart(fig_traductores, use_container_width=True)
+                        mostrar_descarga_publicacion(fig_traductores, clave="traductores_frecuentes")
                 else:
                     st.info("No hay datos de traductores para mostrar.")
 
@@ -581,7 +796,9 @@ else:
                             key="slider_top_autores_trad"
                         )
                     fig_autores_trad = crear_grafico_frecuencia(df_autores_filtrado, num_top_autores, 'Colaborador', 'Frecuencia', f"Top {num_top_autores} autores más traducidos")
-                    if fig_autores_trad: st.plotly_chart(fig_autores_trad, use_container_width=True)
+                    if fig_autores_trad:
+                        st.plotly_chart(fig_autores_trad, use_container_width=True)
+                        mostrar_descarga_publicacion(fig_autores_trad, clave="autores_mas_traducidos")
                 else:
                     st.info("No hay datos de autores traducidos para mostrar.")
 
@@ -598,7 +815,9 @@ else:
                         key="slider_top_tipos_trad_v2"
                     )
                 fig_tipos_trad = crear_grafico_frecuencia(df_frec_tipologias_trad, num_top_tipos_trad, 'Tipología', 'Frecuencia', f"Top {num_top_tipos_trad} Tipologías Traducidas")
-                if fig_tipos_trad: st.plotly_chart(fig_tipos_trad, use_container_width=True)
+                if fig_tipos_trad:
+                    st.plotly_chart(fig_tipos_trad, use_container_width=True)
+                    mostrar_descarga_publicacion(fig_tipos_trad, clave="tipologias_mas_traducidas")
             else:
                 st.info("No hay datos de tipologías en las publicaciones marcadas como traducción.")
         
@@ -664,6 +883,7 @@ else:
                 )
                 if fig_traducciones_revista:
                     st.plotly_chart(fig_traducciones_revista, use_container_width=True)
+                    mostrar_descarga_publicacion(fig_traducciones_revista, clave="traducciones_por_revista")
 
             else:
                 st.info("No se encontraron publicaciones marcadas como 'Traducción' con los filtros actuales.")
@@ -720,6 +940,7 @@ if all(col in df_filtrado.columns for col in [col_tipologia_trad_evo, col_fecha_
 
                 if fig_evolucion_trad:
                     st.plotly_chart(fig_evolucion_trad, use_container_width=True)
+                    mostrar_descarga_publicacion(fig_evolucion_trad, clave="evolucion_traducciones")
             else:
                 st.info("Por favor, selecciona al menos una tipología para visualizar su evolución en las traducciones.")
         else:
@@ -773,7 +994,9 @@ if all(c in df_filtrado.columns for c in [col_idioma_orig, col_tipologia, col_tr
                     label_x='Número de traducciones',
                     label_y='Idioma original'
                 )
-                if fig_idioma_tipologia: st.plotly_chart(fig_idioma_tipologia, use_container_width=True)
+                if fig_idioma_tipologia:
+                    st.plotly_chart(fig_idioma_tipologia, use_container_width=True)
+                    mostrar_descarga_publicacion(fig_idioma_tipologia, clave="idiomas_por_tipologia")
         else:
             st.info("No hay datos de idiomas en las publicaciones marcadas como traducción.")
     except Exception as e:

@@ -1,4 +1,7 @@
 import streamlit as st
+from components.visualization import asegurar_kaleido_compatible
+
+asegurar_kaleido_compatible()
 
 inicio = st.Page("views/inicio.py", title="Inicio", icon=":material/home:", default=True)
 dashboard = st.Page("views/dashboard.py", title="Dashboard", icon=":material/dashboard:")

@@ -370,6 +370,205 @@ def calcular_traducciones_idioma_por_tipologia(df, col_idioma='Idioma Original',
     return df_agrupado.sort_values('Idioma Original')
 
 
+def contar_registros_fecha_invalida(df, col_fecha='Fecha Publicación'):
+    """
+    Cuenta cuántos registros de `df` tienen una fecha no interpretable en
+    `col_fecha` (NaN, vacía, o un valor que `pd.to_datetime` no puede
+    parsear). Pensado para avisar al usuario cuántos registros quedarán
+    excluidos de los cálculos de vigencia por fecha antes de calcularlos.
+
+    Args:
+        df (pd.DataFrame): DataFrame de entrada.
+        col_fecha (str): Nombre de la columna de fecha de publicación.
+
+    Returns:
+        int: Cantidad de registros con fecha inválida (0 si la columna no existe).
+    """
+    if col_fecha not in df.columns:
+        return 0
+    return int(pd.to_datetime(df[col_fecha], errors='coerce').isna().sum())
+
+
+def calcular_vigencia_revistas(df, col_revista='Revista', col_fecha='Fecha Publicación', col_fasciculo='Fascículo', ancho_min_dias=120, titulos_cortos=None):
+    """
+    Calcula, para cada revista, su vigencia en el corpus: la fecha de su
+    primer y de su último número registrados, la cantidad de registros, y la
+    cantidad de números distintos (fascículos distintos si `col_fasciculo`
+    existe en los datos; si no, fechas distintas). Pensado para alimentar un
+    diagrama de barras temporal tipo cronología.
+
+    Incluye además una fecha de inicio/fin "visual" con un ancho mínimo de
+    `ancho_min_dias` días, centrada en el rango real: sirve para que las
+    revistas efímeras (un solo número, o un rango de días muy corto) sigan
+    siendo visibles como una barra en el gráfico, sin alterar las fechas
+    reales (que se conservan en 'Fecha Inicio'/'Fecha Fin' para el tooltip y
+    para el cálculo de huecos).
+
+    Args:
+        df (pd.DataFrame): DataFrame de entrada (ya filtrado, si corresponde).
+        col_revista (str): Nombre de la columna de la revista.
+        col_fecha (str): Nombre de la columna de fecha de publicación.
+        col_fasciculo (str): Nombre de la columna del fascículo/número.
+        ancho_min_dias (int): Ancho mínimo, en días, de la barra visual.
+        titulos_cortos (dict): Mapeo opcional {título completo: título corto}
+                                aplicado antes de agrupar, para que las
+                                revistas se muestren (y se agrupen) por su
+                                nombre corto. El título completo se conserva
+                                en la columna 'Revista (completo)'. Si varios
+                                títulos completos distintos mapean al mismo
+                                título corto, se agrupan como una sola fila
+                                (se queda con el primer título completo que
+                                aparezca) — decidir eso es responsabilidad de
+                                quien define el diccionario, no de esta función.
+
+    Returns:
+        pd.DataFrame: Columnas [col_revista, 'Revista (completo)',
+                      'Fecha Inicio', 'Fecha Fin', 'Fecha Inicio Visual',
+                      'Fecha Fin Visual', 'Registros', 'Números'],
+                      ordenado por 'Fecha Inicio' ascendente (la revista más
+                      antigua primero).
+    """
+    columnas_vacias = {
+        col_revista: [], 'Revista (completo)': [], 'Fecha Inicio': [], 'Fecha Fin': [],
+        'Fecha Inicio Visual': [], 'Fecha Fin Visual': [], 'Registros': [], 'Números': [],
+    }
+
+    if col_revista not in df.columns or col_fecha not in df.columns:
+        return pd.DataFrame(columnas_vacias)
+
+    df_valido = df.copy()
+    df_valido[col_fecha] = pd.to_datetime(df_valido[col_fecha], errors='coerce')
+    df_valido.dropna(subset=[col_revista, col_fecha], inplace=True)
+
+    if df_valido.empty:
+        return pd.DataFrame(columnas_vacias)
+
+    if titulos_cortos is None:
+        titulos_cortos = {}
+
+    df_valido['Revista (completo)'] = df_valido[col_revista]
+    df_valido[col_revista] = df_valido[col_revista].map(lambda titulo: titulos_cortos.get(titulo, titulo))
+
+    # Números distintos: por fascículo si la columna existe y tiene datos
+    # utilizables; si no, se usa el conteo de fechas distintas (calculado
+    # más abajo) como alternativa.
+    if col_fasciculo in df_valido.columns:
+        numeros_por_revista = (
+            df_valido.dropna(subset=[col_fasciculo])
+            .groupby(col_revista)[col_fasciculo]
+            .nunique()
+        )
+    else:
+        numeros_por_revista = pd.Series(dtype='int64')
+
+    vigencia = (
+        df_valido.groupby(col_revista)
+        .agg(**{
+            'Revista (completo)': ('Revista (completo)', 'first'),
+            'Fecha Inicio': (col_fecha, 'min'),
+            'Fecha Fin': (col_fecha, 'max'),
+            'Registros': (col_fecha, 'size'),
+            'Fechas Distintas': (col_fecha, 'nunique'),
+        })
+        .reset_index()
+    )
+
+    vigencia['Números'] = (
+        vigencia[col_revista].map(numeros_por_revista)
+        .fillna(vigencia['Fechas Distintas'])
+        .astype(int)
+    )
+    vigencia = vigencia.drop(columns='Fechas Distintas')
+
+    # Ancho visual mínimo: evita que las revistas efímeras (un solo número
+    # registrado, o un rango de pocos días) se dibujen como una barra de
+    # ancho prácticamente cero y desaparezcan del gráfico.
+    duracion_dias = (vigencia['Fecha Fin'] - vigencia['Fecha Inicio']).dt.days.clip(lower=ancho_min_dias)
+    centro = vigencia['Fecha Inicio'] + (vigencia['Fecha Fin'] - vigencia['Fecha Inicio']) / 2
+    vigencia['Fecha Inicio Visual'] = centro - pd.to_timedelta(duracion_dias / 2, unit='D')
+    vigencia['Fecha Fin Visual'] = centro + pd.to_timedelta(duracion_dias / 2, unit='D')
+
+    vigencia = vigencia.sort_values('Fecha Inicio').reset_index(drop=True)
+
+    return vigencia
+
+
+def calcular_numeros_por_revista(df, col_revista='Revista', col_fecha='Fecha Publicación', titulos_cortos=None):
+    """
+    Devuelve una fila por cada combinación distinta (revista, fecha)
+    registrada en el corpus — es decir, una fecha por cada número/edición
+    con fecha propia — para marcar en el gráfico de vigencia los números
+    efectivamente presentes y así revelar interrupciones e irregularidad de
+    periodicidad. Aplica el mismo mapeo `titulos_cortos` que
+    `calcular_vigencia_revistas`, para que ambas tablas comparen las mismas
+    categorías de revista.
+
+    Args:
+        df (pd.DataFrame): DataFrame de entrada.
+        col_revista (str): Nombre de la columna de la revista.
+        col_fecha (str): Nombre de la columna de fecha de publicación.
+        titulos_cortos (dict): Mapeo opcional {título completo: título corto},
+                                idéntico al pasado a `calcular_vigencia_revistas`.
+
+    Returns:
+        pd.DataFrame: Columnas [col_revista, col_fecha], sin duplicados.
+    """
+    columnas_vacias = {col_revista: [], col_fecha: []}
+
+    if col_revista not in df.columns or col_fecha not in df.columns:
+        return pd.DataFrame(columnas_vacias)
+
+    df_valido = df.copy()
+    df_valido[col_fecha] = pd.to_datetime(df_valido[col_fecha], errors='coerce')
+    df_valido.dropna(subset=[col_revista, col_fecha], inplace=True)
+
+    if df_valido.empty:
+        return pd.DataFrame(columnas_vacias)
+
+    if titulos_cortos:
+        df_valido[col_revista] = df_valido[col_revista].map(lambda titulo: titulos_cortos.get(titulo, titulo))
+
+    return (
+        df_valido[[col_revista, col_fecha]]
+        .drop_duplicates()
+        .reset_index(drop=True)
+    )
+
+
+def calcular_huecos_corpus(df_vigencia, min_anios=3, col_inicio='Fecha Inicio', col_fin='Fecha Fin'):
+    """
+    Detecta los periodos, dentro del rango cubierto por el corpus, en los que
+    ninguna revista está activa: tramos entre el fin de la vigencia
+    acumulada hasta el momento y el inicio de la siguiente revista (por
+    orden de inicio), con una duración de al menos `min_anios` años.
+
+    Args:
+        df_vigencia (pd.DataFrame): Salida de `calcular_vigencia_revistas`
+                                     (se reordena por `col_inicio` por si acaso).
+        min_anios (float): Duración mínima, en años, para reportar un hueco.
+        col_inicio (str): Nombre de la columna de fecha de inicio por revista.
+        col_fin (str): Nombre de la columna de fecha de fin por revista.
+
+    Returns:
+        list[tuple[pd.Timestamp, pd.Timestamp]]: Pares (inicio, fin) de cada
+        hueco detectado, en orden cronológico. Lista vacía si hay menos de
+        dos revistas o no se detecta ningún hueco.
+    """
+    if df_vigencia.empty or len(df_vigencia) < 2:
+        return []
+
+    df_ordenado = df_vigencia.sort_values(col_inicio).reset_index(drop=True)
+
+    huecos = []
+    fin_acumulado = df_ordenado[col_fin].iloc[0]
+    for _, fila in df_ordenado.iloc[1:].iterrows():
+        duracion_anios = (fila[col_inicio] - fin_acumulado).days / 365.25
+        if duracion_anios >= min_anios:
+            huecos.append((fin_acumulado, fila[col_inicio]))
+        fin_acumulado = max(fin_acumulado, fila[col_fin])
+
+    return huecos
+
 
 def preparar_csv_para_descarga(df):
     """

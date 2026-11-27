@@ -10,6 +10,7 @@ from components.maps import (
     calcular_distribucion_geo_variable
 )
 from components.maps_viz import crear_mapa_coropletico
+from components.visualization import aplicar_estilo_legible, mostrar_descarga_publicacion
 
 st.set_page_config(page_title="Hemerograph - Visualizaciones Geoespaciales", layout="wide")
 st.title("🗺️ Visualizaciones geoespaciales y regionales")
@@ -92,7 +93,9 @@ else:
         #     df_mapa=df_metricas_t1, col_geocodigo='geocode', col_color='Valor', col_pais_hover=COLUMNA_PAIS_ORIGINAL,
         #     titulo=f"{metrica_seleccionada_t1} por País", usar_escala_log=usar_log_t1
         # )
-        if fig_mapa1: st.plotly_chart(fig_mapa1, use_container_width=True)
+        if fig_mapa1:
+            st.plotly_chart(fig_mapa1, use_container_width=True)
+            mostrar_descarga_publicacion(fig_mapa1, clave="mapa_estadisticas_generales")
 
     # --- PESTAÑA 2: MAPA DE ANÁLISIS REGIONAL DINÁMICO ---
     with tab2:
@@ -133,10 +136,13 @@ else:
             if fig_mapa2:
                 fig_mapa2.update_traces(hovertemplate='<b>%{hovertext}</b><br><br>Región: %{customdata[0]}<br>Valor (País): %{customdata[1]}<extra></extra>', customdata=df_para_mapa2[['Region', 'Valor_Pais']])
                 st.plotly_chart(fig_mapa2, use_container_width=True)
+                mostrar_descarga_publicacion(fig_mapa2, clave="mapa_regional_dinamico")
         with col_stats:
             fig_stats = px.bar(stats_por_region, x='Valor_Region', y='Region', orientation='h', title=f"Comparativa: {metrica_regional_seleccionada}", text_auto=True)
             fig_stats.update_layout(yaxis={'categoryorder':'total ascending'}, yaxis_title=None, xaxis_title=metrica_regional_seleccionada)
+            aplicar_estilo_legible(fig_stats)
             st.plotly_chart(fig_stats, use_container_width=True)
+            mostrar_descarga_publicacion(fig_stats, clave="comparativa_regional")
 
     # --- PESTAÑA 3: MAPA DE EXPERIMENTACIÓN (PLAYGROUND) ---
     with tab3:
@@ -153,9 +159,10 @@ else:
                 df_playground = calcular_distribucion_geo_variable(df_enriquecido, columna_a_analizar, valor_a_mapear, COLUMNA_PAIS_ORIGINAL, 'geocode')
                 if not df_playground.empty:
                     fig_playground = crear_mapa_coropletico(df_playground, 'geocode', 'Valor', COLUMNA_PAIS_ORIGINAL, f"Distribución de '{valor_a_mapear}' ({columna_a_analizar})", usar_escala_log=True)
-                    if fig_playground: 
+                    if fig_playground:
                         fig_playground.update_traces(hovertemplate='<b>%{hovertext}</b><br><br>Valor: %{customdata[0]}<extra></extra>', customdata=df_playground[['Valor']])
                         st.plotly_chart(fig_playground, use_container_width=True)
+                        mostrar_descarga_publicacion(fig_playground, clave="mapa_playground")
                 else:
                     st.info(f"No se encontraron registros de '{valor_a_mapear}' para los filtros actuales.")
 
