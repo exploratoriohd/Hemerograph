@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.express as px
 from components.data_processing import *
 from components.data_processing_bio import calcular_resumen_pictograma
+from components.data_processing_traducciones import preparar_datos_aluvial, cargar_mediacion_traductores
 from components.visualization import (
     crear_grafico_conexiones,
     crear_grafico_frecuencia,
@@ -14,10 +15,13 @@ from components.visualization import (
     mostrar_descargas_estaticas,
     aplicar_estilo_legible,
     mostrar_descarga_publicacion,
+    construir_titulo_figura,
+    widget_editor_titulo,
     COLOR_BORDE_RESALTADO,
     resaltar_etiqueta_eje,
     corregir_colores_placeholder_streamlit
 )
+from components.visualization_traducciones import crear_grafico_aluvial_traducciones
 
 # --- CONSTANTES ---
 ETIQUETAS_ANONIMOS = ["Anónimo", "Anonymous", "n.I.", "Redacción"]
@@ -33,6 +37,13 @@ TITULOS_CORTOS_REVISTAS = {}
 # Bandas de contexto histórico opcionales para el gráfico de cronología,
 # como (año_inicio, año_fin, etiqueta). Vacía por defecto.
 BANDAS_CONTEXTO_HISTORICO_REVISTAS = []
+
+# Normalización opcional de valores libres de 'Idioma Original', para el
+# diagrama aluvial de traducciones. Vacío por defecto: 'Idioma Original' no
+# es un vocabulario controlado en los datasets de ejemplo (aparecen variantes
+# como "Francés (posiblemente)" o "Postugués") y fusionarlas requiere
+# decidir caso por caso -- no se hace automáticamente.
+NORMALIZACION_IDIOMA_ORIGINAL_TRADUCCIONES = {}
 
 st.set_page_config(page_title="Hemerograph - Dashboard de visualización", layout="wide")
 st.title("📊 Dashboard integrado: visualización de datos de revistas culturales y literarias")
@@ -171,6 +182,17 @@ if fecha_inicio_seleccionada and fecha_fin_seleccionada and (columna_fecha in df
     else:
         st.warning(f"La columna '{columna_fecha}' no es de tipo fecha. No se pudo aplicar el filtro de fecha.")
 
+# --- Retroalimentación inmediata de los filtros, junto a los widgets ---
+# df_filtrado ya incorpora revista(s) + colaborador(es) + sexo + rango de
+# fechas en este punto, y es el DataFrame que usa cada sección de la página
+# más abajo (ninguna sección recalcula desde df_dashboard_base). Se muestra
+# aquí, en la barra lateral, para que el efecto de mover CUALQUIER filtro
+# -- incluido el de fecha -- se note al instante, sin tener que bajar por
+# toda la página a comprobarlo gráfico por gráfico.
+st.sidebar.markdown("---")
+st.sidebar.metric("Registros tras aplicar filtros", f"{len(df_filtrado):,}".replace(',', '.'))
+if len(df_dashboard_base) > 0:
+    st.sidebar.caption(f"De un total de {len(df_dashboard_base):,} registros disponibles.".replace(',', '.'))
 
 st.markdown("---")
 st.header("Visualizaciones")
@@ -206,7 +228,14 @@ else:
                 help="Controla a cuántas entradas equivale cada punto del pictograma."
             )
 
-            fig_resumen_corpus = crear_grafico_pictograma(resumen_corpus, escala=escala_pictograma)
+            titulo_pictograma, subtitulo_pictograma = widget_editor_titulo(
+                clave="resumen_corpus",
+                titulo_auto=f"Resumen general del corpus (● = {escala_pictograma} unidades)",
+            )
+            fig_resumen_corpus = crear_grafico_pictograma(
+                resumen_corpus, escala=escala_pictograma,
+                titulo=titulo_pictograma, subtitulo=subtitulo_pictograma,
+            )
             if fig_resumen_corpus:
                 st.plotly_chart(fig_resumen_corpus, use_container_width=True)
                 mostrar_descarga_publicacion(fig_resumen_corpus, clave="resumen_corpus")
@@ -221,6 +250,7 @@ else:
     # --- CRONOLOGÍA: VIGENCIA DE LAS REVISTAS (acompaña el resumen general) ---
     st.markdown("#### Cronología: vigencia de las revistas")
     fig_cronologia_revistas = None  # Inicializada antes del try para evitar NameError si el bloque falla
+    huecos_corpus_revistas = []  # Idem: la usa también el gráfico de evolución de tipologías (Paso 4)
 
     if 'Revista' in df_filtrado.columns and columna_fecha in df_filtrado.columns:
         try:
@@ -319,6 +349,11 @@ else:
                 if not numeros_revistas.empty else numeros_revistas
             )
 
+            titulo_cronologia, subtitulo_cronologia = widget_editor_titulo(
+                clave="cronologia_revistas",
+                titulo_auto="Vigencia de las revistas en el corpus",
+                subtitulo_auto="Barra: del primer al último número registrado · Marcas: números presentes en el corpus",
+            )
             fig_cronologia_revistas = crear_grafico_cronologia_revistas(
                 vigencia_revistas_mostrar,
                 numeros_revistas_mostrar,
@@ -326,6 +361,8 @@ else:
                 contexto=BANDAS_CONTEXTO_HISTORICO_REVISTAS,
                 col_fecha=columna_fecha,
                 mostrar_marcas_numeros=mostrar_marcas_numeros_cronologia,
+                titulo=titulo_cronologia,
+                subtitulo=subtitulo_cronologia,
             )
 
             if fig_cronologia_revistas:
@@ -454,6 +491,10 @@ else:
                         else:
                             titulo_tipologia = f"Distribución de tipologías textuales para colaboradores del puesto {rango_inicio_tipologia} al {rango_fin_tipologia}"
 
+                        titulo_tipologia, subtitulo_tipologia = widget_editor_titulo(
+                            clave="colaboradores_tipologia", titulo_auto=titulo_tipologia,
+                        )
+
                         # Crear el gráfico de barras apiladas
                         fig_colab_tipologia = px.bar(
                             df_grafico_colab_tipologia_final,
@@ -461,7 +502,6 @@ else:
                             y=col_colaborador,
                             orientation='h',
                             color=col_tipologia,
-                            title=titulo_tipologia,
                             labels={
                                 col_colaborador: "Colaborador",
                                 'Frecuencia': "Número de publicaciones",
@@ -469,6 +509,7 @@ else:
                             },
                             barmode='stack'
                         )
+                        fig_colab_tipologia.update_layout(title=construir_titulo_figura(titulo_tipologia, subtitulo_tipologia))
 
                         # Streamlit sustituye, solo en su propio navegador, los colores por
                         # defecto de esta figura (ver corregir_colores_placeholder_streamlit).
@@ -577,11 +618,20 @@ else:
                             autor_a_resaltar = None
 
                 # 4. Crear y mostrar el gráfico PASANDO el rango y el argumento highlight_item
+                if rango_inicio_conectados == 1:
+                    titulo_auto_conexiones = f"Top {rango_fin_conectados - rango_inicio_conectados + 1} Colaboradores por número de revistas distintas"
+                else:
+                    titulo_auto_conexiones = f"Colaboradores del puesto {rango_inicio_conectados} al {rango_fin_conectados} por número de revistas distintas"
+                titulo_conexiones, subtitulo_conexiones = widget_editor_titulo(
+                    clave="colaboradores_conectados", titulo_auto=titulo_auto_conexiones,
+                )
                 fig_conexiones = crear_grafico_conexiones(
                     datos_conexiones,
                     rango_inicio=rango_inicio_conectados,
                     rango_fin=rango_fin_conectados,
-                    highlight_item=autor_a_resaltar
+                    highlight_item=autor_a_resaltar,
+                    titulo=titulo_conexiones,
+                    subtitulo=subtitulo_conexiones,
                 )
                 
                 if fig_conexiones:
@@ -635,11 +685,15 @@ else:
                 # 3. Crear y mostrar el gráfico solo si hay algo que mostrar
                 if num_top_tipologias > 0:
                     titulo_grafico = f"Top {num_top_tipologias} Tipologías textuales más populares"
+                    titulo_grafico, subtitulo_tipologias_populares = widget_editor_titulo(
+                        clave="tipologias_populares", titulo_auto=titulo_grafico,
+                    )
                     fig_tipologias = crear_grafico_frecuencia(
-                        datos_frecuencia_tipologia, 
+                        datos_frecuencia_tipologia,
                         top_n=num_top_tipologias,
                         col_categoria=col_tipologia,
-                        titulo=titulo_grafico
+                        titulo=titulo_grafico,
+                        subtitulo=subtitulo_tipologias_populares,
                     )
                     if fig_tipologias:
                         st.plotly_chart(fig_tipologias, use_container_width=True)
@@ -691,12 +745,17 @@ else:
                     df_grafico_evolucion = datos_evolucion[datos_evolucion[col_tipologia].isin(tipologias_seleccionadas)]
 
                     # 3. Crear y mostrar el gráfico
-                    titulo_evolucion = "Evolución de tipologías textuales seleccionadas por año"
+                    titulo_evolucion, subtitulo_evolucion = widget_editor_titulo(
+                        clave="evolucion_tipologias",
+                        titulo_auto="Evolución de tipologías textuales seleccionadas por año",
+                    )
                     fig_evolucion = crear_grafico_evolucion(
                         df_grafico_evolucion,
                         col_ano='Año',
                         col_categoria=col_tipologia,
-                        titulo=titulo_evolucion
+                        titulo=titulo_evolucion,
+                        subtitulo=subtitulo_evolucion,
+                        huecos=huecos_corpus_revistas,
                     )
 
                     if fig_evolucion:
@@ -765,7 +824,13 @@ else:
                             "Número de traductores a mostrar:", 1, min(25, num_traductores), min(10, num_traductores),
                             key="slider_top_traductores_v2"
                         )
-                    fig_traductores = crear_grafico_frecuencia(df_traductores_filtrado, num_top_traductores, 'Traductor', 'Frecuencia', f"Top {num_top_traductores} Traductores")
+                    titulo_traductores, subtitulo_traductores = widget_editor_titulo(
+                        clave="traductores_frecuentes", titulo_auto=f"Top {num_top_traductores} Traductores",
+                    )
+                    fig_traductores = crear_grafico_frecuencia(
+                        df_traductores_filtrado, num_top_traductores, 'Traductor', 'Frecuencia',
+                        titulo=titulo_traductores, subtitulo=subtitulo_traductores,
+                    )
                     if fig_traductores:
                         st.plotly_chart(fig_traductores, use_container_width=True)
                         mostrar_descarga_publicacion(fig_traductores, clave="traductores_frecuentes")
@@ -795,7 +860,13 @@ else:
                             "Número de autores traducidos a mostrar:", 1, min(25, num_autores), min(10, num_autores),
                             key="slider_top_autores_trad"
                         )
-                    fig_autores_trad = crear_grafico_frecuencia(df_autores_filtrado, num_top_autores, 'Colaborador', 'Frecuencia', f"Top {num_top_autores} autores más traducidos")
+                    titulo_autores_trad, subtitulo_autores_trad = widget_editor_titulo(
+                        clave="autores_mas_traducidos", titulo_auto=f"Top {num_top_autores} autores más traducidos",
+                    )
+                    fig_autores_trad = crear_grafico_frecuencia(
+                        df_autores_filtrado, num_top_autores, 'Colaborador', 'Frecuencia',
+                        titulo=titulo_autores_trad, subtitulo=subtitulo_autores_trad,
+                    )
                     if fig_autores_trad:
                         st.plotly_chart(fig_autores_trad, use_container_width=True)
                         mostrar_descarga_publicacion(fig_autores_trad, clave="autores_mas_traducidos")
@@ -814,7 +885,13 @@ else:
                         "Número de tipologías traducidas a mostrar:", 1, min(25, num_tipologias), min(10, num_tipologias),
                         key="slider_top_tipos_trad_v2"
                     )
-                fig_tipos_trad = crear_grafico_frecuencia(df_frec_tipologias_trad, num_top_tipos_trad, 'Tipología', 'Frecuencia', f"Top {num_top_tipos_trad} Tipologías Traducidas")
+                titulo_tipos_trad, subtitulo_tipos_trad = widget_editor_titulo(
+                    clave="tipologias_mas_traducidas", titulo_auto=f"Top {num_top_tipos_trad} Tipologías Traducidas",
+                )
+                fig_tipos_trad = crear_grafico_frecuencia(
+                    df_frec_tipologias_trad, num_top_tipos_trad, 'Tipología', 'Frecuencia',
+                    titulo=titulo_tipos_trad, subtitulo=subtitulo_tipos_trad,
+                )
                 if fig_tipos_trad:
                     st.plotly_chart(fig_tipos_trad, use_container_width=True)
                     mostrar_descarga_publicacion(fig_tipos_trad, clave="tipologias_mas_traducidas")
@@ -824,6 +901,151 @@ else:
         except Exception as e:
             st.error(f"Error al generar los análisis de traducción: {e}")
             st.exception(e)
+
+        # --- DIAGRAMA ALUVIAL: CIRCUITOS DE MEDIACIÓN DE LAS TRADUCCIONES ---
+        st.markdown("---")
+        st.markdown("##### Circuitos de mediación de las traducciones (diagrama aluvial)")
+
+        col_idioma_aluvial = 'Idioma Original'
+        fig_aluvial_traducciones = None  # Inicializada antes del try
+
+        columnas_requeridas_aluvial = [col_traduccion, col_idioma_aluvial, col_traductor, 'Revista', col_autor_trad]
+        if all(col in df_filtrado.columns for col in columnas_requeridas_aluvial):
+            try:
+                mediacion_df = cargar_mediacion_traductores()
+                mapa_mediacion_traductores = dict(zip(mediacion_df['traductor'], mediacion_df['tipo_mediacion']))
+                if mediacion_df.empty:
+                    st.caption("⚠️ No se encontró (o está vacío) 'data/mediacion_traductores.csv': "
+                               "ningún traductor se clasificará como institucional todavía.")
+
+                col_modo, col_autor_chk, col_frac_chk = st.columns(3)
+                modo_mediacion_sel = col_modo.radio(
+                    "Modo de mediación:", options=['Tipo', 'Traductor'], index=0,
+                    key="radio_modo_mediacion_aluvial", horizontal=True,
+                    help="'Tipo': Traductor identificado / Revista o redacción / Anónimo o sin dato. "
+                         "'Traductor': nombres individuales (top N + 'Otros traductores')."
+                )
+                incluir_autor_aluvial = col_autor_chk.checkbox(
+                    "Mostrar columna 'Autor'", value=True, key="cb_incluir_autor_aluvial",
+                    help="Desactívalo para la vista 'Circuito' (Lengua → Mediación → Revista), "
+                         "la vista pensada para el artículo."
+                )
+                separar_multiples_aluvial = col_frac_chk.checkbox(
+                    "Repartir fraccionalmente entre varios traductores (1/k)", value=False,
+                    key="cb_separar_multiples_aluvial",
+                    help="Separadores reconocidos: ';', '/' o ' Y ' en mayúscula como palabra aislada "
+                         "(nunca ','). Por defecto (desactivado), cada texto cuenta como un único nodo, "
+                         "sin dividir el valor completo de 'Traductor' — más seguro: en la auditoría de "
+                         "este corpus no se encontraron separadores fiables de varios traductores."
+                )
+
+                idiomas_disponibles_aluvial = sorted(df_filtrado[col_idioma_aluvial].dropna().unique().tolist())
+                resaltar_lengua_sel = st.selectbox(
+                    "Resaltar una lengua original (atenúa el resto de bandas):",
+                    options=['(Ninguna)'] + idiomas_disponibles_aluvial, index=0,
+                    key="sel_resaltar_lengua_aluvial"
+                )
+                resaltar_valor_aluvial = None if resaltar_lengua_sel == '(Ninguna)' else resaltar_lengua_sel
+
+                with st.expander("⚙️ Parámetros avanzados (tamaño de categorías, umbral y periodo propio)"):
+                    col_n1, col_n2, col_n3, col_n4 = st.columns(4)
+                    top_n_autores_sel = col_n1.number_input(
+                        "Nº autores:", min_value=1, max_value=50, value=12, key="num_top_autores_aluvial"
+                    )
+                    top_n_traductores_sel = col_n2.number_input(
+                        "Nº traductores:", min_value=0, max_value=50, value=12, key="num_top_traductores_aluvial",
+                        help="Solo se usa en modo 'Traductor'."
+                    )
+                    top_n_revistas_sel = col_n3.number_input(
+                        "Nº revistas:", min_value=1, max_value=50, value=15, key="num_top_revistas_aluvial"
+                    )
+                    umbral_minimo_aluvial = col_n4.number_input(
+                        "Umbral mínimo por combinación:", min_value=0, max_value=200, value=0,
+                        key="umbral_min_aluvial", help="Combinaciones con menos traducciones que este valor se descartan."
+                    )
+
+                    fecha_desde_aluvial, fecha_hasta_aluvial = None, None
+                    if columna_fecha in df_filtrado.columns and not df_filtrado[columna_fecha].empty:
+                        min_fecha_aluvial = df_filtrado[columna_fecha].min()
+                        max_fecha_aluvial = df_filtrado[columna_fecha].max()
+                        if pd.notna(min_fecha_aluvial) and pd.notna(max_fecha_aluvial):
+                            st.markdown("###### Periodo propio de este gráfico (independiente del filtro de la barra lateral):")
+                            col_p1, col_p2 = st.columns(2)
+                            fecha_desde_aluvial = col_p1.date_input(
+                                "Desde:", value=min_fecha_aluvial, min_value=min_fecha_aluvial,
+                                max_value=max_fecha_aluvial, key="fecha_desde_aluvial"
+                            )
+                            fecha_hasta_aluvial = col_p2.date_input(
+                                "Hasta:", value=max_fecha_aluvial, min_value=min_fecha_aluvial,
+                                max_value=max_fecha_aluvial, key="fecha_hasta_aluvial"
+                            )
+
+                datos_aluvial = preparar_datos_aluvial(
+                    df_filtrado,
+                    col_idioma_original=col_idioma_aluvial,
+                    col_colaborador=col_autor_trad,
+                    col_traductor=col_traductor,
+                    col_revista='Revista',
+                    col_traduccion=col_traduccion,
+                    col_fecha=columna_fecha,
+                    etiquetas_anonimos=ETIQUETAS_ANONIMOS,
+                    modo_mediacion='traductor' if modo_mediacion_sel == 'Traductor' else 'tipo',
+                    incluir_autor=incluir_autor_aluvial,
+                    top_n_autores=int(top_n_autores_sel),
+                    top_n_traductores=int(top_n_traductores_sel),
+                    top_n_revistas=int(top_n_revistas_sel),
+                    umbral_minimo=int(umbral_minimo_aluvial),
+                    separar_multiples=separar_multiples_aluvial,
+                    mapa_mediacion=mapa_mediacion_traductores,
+                    fecha_desde=fecha_desde_aluvial,
+                    fecha_hasta=fecha_hasta_aluvial,
+                    normalizacion_idioma=NORMALIZACION_IDIOMA_ORIGINAL_TRADUCCIONES,
+                )
+
+                columnas_dim_aluvial = (
+                    ['Lengua original', 'Autor', 'Mediación', 'Revista'] if incluir_autor_aluvial
+                    else ['Lengua original', 'Mediación', 'Revista']
+                )
+
+                if not datos_aluvial.empty:
+                    st.info(f"Mostrando **{int(round(datos_aluvial['n'].sum()))}** traducciones representadas "
+                            f"en **{len(datos_aluvial)}** combinaciones distintas.")
+
+                titulo_aluvial, subtitulo_aluvial = widget_editor_titulo(
+                    clave="aluvial_traducciones",
+                    titulo_auto="Circuitos de mediación de las traducciones",
+                    subtitulo_auto="Barra: combinación real de valores (lengua, mediación y revista) · "
+                                   "Color: lengua original · Fuente: elaboración con Hemerograph",
+                )
+                fig_aluvial_traducciones = crear_grafico_aluvial_traducciones(
+                    datos_aluvial, columnas_dimension=columnas_dim_aluvial, resaltar_valor=resaltar_valor_aluvial,
+                    titulo=titulo_aluvial, subtitulo=subtitulo_aluvial,
+                )
+
+                if fig_aluvial_traducciones:
+                    st.plotly_chart(fig_aluvial_traducciones, use_container_width=True)
+
+                    st.caption("📥 Descargas para publicación")
+                    mostrar_descarga_publicacion(fig_aluvial_traducciones, clave="aluvial_traducciones")
+                    mostrar_descargas_estaticas(fig_aluvial_traducciones, clave="aluvial_traducciones", scale=3)
+
+                    csv_aluvial = preparar_csv_para_descarga(datos_aluvial)
+                    if csv_aluvial:
+                        st.download_button(
+                            "Descargar tabla agregada como CSV", data=csv_aluvial,
+                            file_name="aluvial_traducciones.csv", mime="text/csv",
+                            key="dl_csv_aluvial_traducciones"
+                        )
+                else:
+                    st.info("No hay traducciones suficientes con los filtros/controles actuales para construir el diagrama.")
+            except Exception as e:
+                st.error(f"Error al generar el diagrama aluvial de traducciones: {e}")
+                st.exception(e)
+        else:
+            st.info(f"Este diagrama requiere las columnas '{col_traduccion}', '{col_idioma_aluvial}', "
+                    f"'{col_traductor}', 'Revista' y '{col_autor_trad}'.")
+        # --- FIN DIAGRAMA ALUVIAL ---
+
     else:
         st.info("Para ver el análisis de traducciones, asegúrate de que las columnas 'Traducción', 'Traductor', 'Tipología' y 'Colaborador' estén seleccionadas en la página de Inicio y presentes en los datos.")
 
@@ -872,12 +1094,16 @@ else:
                     df_para_grafico = df_traducciones_revista[df_traducciones_revista['Revista'].isin(revistas_top_n)]
 
                 # 4. Crear y mostrar el gráfico
+                titulo_traducciones_revista, subtitulo_traducciones_revista = widget_editor_titulo(
+                    clave="traducciones_por_revista", titulo_auto='Total de Traducciones por Revista y Tipología',
+                )
                 fig_traducciones_revista = crear_grafico_barras_apiladas_h(
                     df_para_grafico,
                     col_x='Total_Traducciones',
                     col_y='Revista',
                     col_color='Tipología',
-                    titulo='Total de Traducciones por Revista y Tipología',
+                    titulo=titulo_traducciones_revista,
+                    subtitulo=subtitulo_traducciones_revista,
                     label_x='Número de Traducciones',
                     label_y='Revista'
                 )
@@ -930,12 +1156,17 @@ if all(col in df_filtrado.columns for col in [col_tipologia_trad_evo, col_fecha_
                 df_grafico_evolucion_trad = datos_evolucion_trad[datos_evolucion_trad[col_tipologia_trad_evo].isin(tipologias_seleccionadas_trad)]
 
                 # 3. Reutilizar la función de visualización existente
-                titulo_evolucion_trad = "Evolución de tipologías en traducciones por año"
+                titulo_evolucion_trad, subtitulo_evolucion_trad = widget_editor_titulo(
+                    clave="evolucion_traducciones",
+                    titulo_auto="Evolución de tipologías en traducciones por año",
+                )
                 fig_evolucion_trad = crear_grafico_evolucion(
                     df_grafico_evolucion_trad,
                     col_ano='Año',
                     col_categoria=col_tipologia_trad_evo,
-                    titulo=titulo_evolucion_trad
+                    titulo=titulo_evolucion_trad,
+                    subtitulo=subtitulo_evolucion_trad,
+                    huecos=huecos_corpus_revistas,
                 )
 
                 if fig_evolucion_trad:
@@ -985,12 +1216,16 @@ if all(c in df_filtrado.columns for c in [col_idioma_orig, col_tipologia, col_tr
                 idiomas_top_n = idiomas_disponibles[:num_top_idiomas]
                 df_grafico_idioma = df_idioma_tipologia[df_idioma_tipologia[col_idioma_orig].isin(idiomas_top_n)]
                 
+                titulo_idioma_tipologia, subtitulo_idioma_tipologia = widget_editor_titulo(
+                    clave="idiomas_por_tipologia", titulo_auto='Distribución de tipologías por idioma original traducido',
+                )
                 fig_idioma_tipologia = crear_grafico_barras_apiladas_h(
                     df_grafico_idioma,
                     col_x='Frecuencia',
                     col_y='Idioma Original',
                     col_color='Tipología',
-                    titulo='Distribución de tipologías por idioma original traducido',
+                    titulo=titulo_idioma_tipologia,
+                    subtitulo=subtitulo_idioma_tipologia,
                     label_x='Número de traducciones',
                     label_y='Idioma original'
                 )
@@ -1011,7 +1246,7 @@ st.markdown("Continúa tu análisis explorando otras perspectivas de los datos."
 col_nav1, col_nav2 = st.columns(2)
 
 with col_nav1:
-    st.page_link("views/mapas.py", label="**Análisis Geográfico y Mapas**", icon="🗺️", use_container_width=True)
+    st.page_link("views/mapas.py", label="**Análisis geográfico y mapas**", icon="🗺️", use_container_width=True)
 
 with col_nav2:
-    st.page_link("views/redes.py", label="**Análisis de Redes**", icon="🕸️", use_container_width=True)
+    st.page_link("views/redes.py", label="**Análisis de redes**", icon="🕸️", use_container_width=True)

@@ -34,6 +34,101 @@ PALETA_CATEGORICA_STREAMLIT = [
 # siendo perceptible incluso contra los rellenos más oscuros de la paleta.
 COLOR_BORDE_RESALTADO = '#000000'
 
+# Color de sombreado para los huecos del corpus (periodos sin ninguna revista
+# activa), compartido entre la cronología de revistas y cualquier otro
+# gráfico temporal que quiera señalar los mismos huecos (p. ej. evolución de
+# tipologías por año).
+COLOR_HUECO_CORPUS = '#f3efe6'
+
+
+def construir_titulo_figura(titulo, subtitulo=None, fuente_texto=None, color_subtitulo='#666', **extra_font):
+    """
+    Combina título y subtítulo (y una fuente/crédito opcional) en el dict
+    que espera `fig.update_layout(title=...)`, con el subtítulo como segunda
+    línea más pequeña y gris -- el mismo patrón visual que ya usaban la
+    cronología de revistas y el diagrama aluvial de traducciones, ahora
+    centralizado para que cualquier gráfico lo use. Si no hay nada que
+    mostrar (el usuario quitó título y subtítulo), el texto queda vacío y
+    Plotly no reserva espacio para un título.
+
+    Args:
+        titulo (str): Título principal, o "" para no mostrar ninguno.
+        subtitulo (str): Línea secundaria opcional.
+        fuente_texto (str): Crédito/fuente opcional, se agrega al final del subtítulo.
+        color_subtitulo (str): Color del subtítulo/fuente.
+        **extra_font: Otros atributos de `layout.title` (p. ej. `x`, `xanchor`, `font`).
+
+    Returns:
+        dict: Listo para pasar directamente a `fig.update_layout(title=...)`.
+    """
+    texto_fuente = f" · {fuente_texto}" if fuente_texto else ""
+    texto_secundario = f"{subtitulo or ''}{texto_fuente}"
+    texto = titulo or ""
+    if texto_secundario:
+        etiqueta_secundaria = f"<sup style='color:{color_subtitulo}'>{texto_secundario}</sup>"
+        texto = f"{texto}<br>{etiqueta_secundaria}" if texto else etiqueta_secundaria
+    return dict(text=texto, **extra_font)
+
+
+def widget_editor_titulo(clave, titulo_auto, subtitulo_auto=""):
+    """
+    Control opcional, replegado en un expander, para personalizar (o quitar)
+    el título y subtítulo de un gráfico sin perder el título automático que
+    la vista ya calcula según los filtros/selecciones activas: por defecto
+    (casilla sin marcar) se sigue usando ese título automático exactamente
+    como hasta ahora. Solo si el usuario marca la casilla puede escribir su
+    propio texto -- y, si lo deja vacío, el título o subtítulo correspondiente
+    se oculta por completo.
+
+    Nota: al marcar la casilla, el texto se "congela" en lo que el título
+    automático decía en ese momento; si luego cambian los filtros, el título
+    personalizado ya no se actualiza solo (es la contrapartida esperada de
+    tomar control manual del texto). Desmarcar la casilla vuelve a seguir el
+    título automático en vivo.
+
+    Args:
+        clave (str): Identificador único del gráfico (reutilizar el mismo
+                      `clave` que ya se usa para las descargas de ese gráfico).
+        titulo_auto (str): Título que se usaría si no se personaliza nada.
+        subtitulo_auto (str): Subtítulo automático, o "" si el gráfico no tiene.
+
+    Returns:
+        tuple[str, str]: (titulo, subtitulo) a pasar a la función de gráfico.
+    """
+    with st.expander("✏️ Personalizar título"):
+        personalizar = st.checkbox(
+            "Personalizar título y subtítulo de este gráfico",
+            value=False, key=f"chk_personalizar_titulo_{clave}",
+        )
+        if not personalizar:
+            resumen = f"Automático: _{titulo_auto}_"
+            if subtitulo_auto:
+                resumen += f" — _{subtitulo_auto}_"
+            st.caption(resumen)
+            return titulo_auto, subtitulo_auto
+
+        titulo = st.text_input(
+            "Título (déjalo vacío para quitarlo)",
+            value=titulo_auto, key=f"input_titulo_{clave}",
+        )
+        subtitulo = st.text_input(
+            "Subtítulo (déjalo vacío para quitarlo)",
+            value=subtitulo_auto, key=f"input_subtitulo_{clave}",
+        )
+        return titulo, subtitulo
+
+
+def _anio_decimal(valor):
+    """
+    Convierte una fecha (pd.Timestamp) a su equivalente en año decimal, para
+    poder dibujar sobre un eje de año entero (como el de los gráficos de
+    evolución). Si ya es un número (año), se devuelve sin cambios.
+    """
+    if isinstance(valor, (int, float)):
+        return valor
+    dias_anio = 366 if valor.is_leap_year else 365
+    return valor.year + (valor.dayofyear - 1) / dias_anio
+
 
 def resaltar_etiqueta_eje(fig, orden_categorias, categoria_resaltada, eje='y'):
     """
@@ -381,11 +476,17 @@ def visualizar_mejores_conectados(colaboradores_mejor_conectados):
 
     return aplicar_estilo_legible(figura)
 
-def crear_grafico_conexiones(df_conexiones, rango_inicio=1, rango_fin=15, col_entidad='Colaborador', col_conexiones='Nro_Conexiones', highlight_item=None):
+def crear_grafico_conexiones(df_conexiones, rango_inicio=1, rango_fin=15, col_entidad='Colaborador', col_conexiones='Nro_Conexiones', highlight_item=None, titulo=None, subtitulo=None):
     """
     Crea un gráfico de barras horizontales para mostrar entidades mejor conectadas
     dentro de un rango de posiciones del ranking (1-indexado), con la opción de
     resaltar una entidad específica.
+
+    Args:
+        titulo (str): Título a usar. Si es None, se calcula uno automático
+                       ("Top N ..." o el rango exacto); pasar "" para no
+                       mostrar ningún título.
+        subtitulo (str): Línea secundaria opcional, bajo el título.
     """
     if df_conexiones.empty or rango_fin < rango_inicio:
         return None
@@ -396,11 +497,13 @@ def crear_grafico_conexiones(df_conexiones, rango_inicio=1, rango_fin=15, col_en
     if df_top.empty:
         return None
 
-    # Título dinámico: "Top N" si el rango empieza en el puesto 1, o el rango exacto en otro caso
+    # Título automático: "Top N" si el rango empieza en el puesto 1, o el rango exacto en otro caso.
+    # Se usa solo si no se pasó un `titulo` explícito (None).
     if rango_inicio == 1:
-        titulo = f"Top {len(df_top)} {col_entidad}es por número de revistas distintas"
+        titulo_automatico = f"Top {len(df_top)} {col_entidad}es por número de revistas distintas"
     else:
-        titulo = f"{col_entidad}es del puesto {rango_inicio} al {rango_fin} por número de revistas distintas"
+        titulo_automatico = f"{col_entidad}es del puesto {rango_inicio} al {rango_fin} por número de revistas distintas"
+    titulo = titulo_automatico if titulo is None else titulo
     label_eje_x = "Número de revistas distintas"
     label_eje_y = col_entidad
 
@@ -423,14 +526,14 @@ def crear_grafico_conexiones(df_conexiones, rango_inicio=1, rango_fin=15, col_en
         x=col_conexiones,
         y=col_entidad,
         orientation='h',
-        title=titulo,
         labels={col_conexiones: label_eje_x, col_entidad: label_eje_y},
         text=col_conexiones,
         color=color_col,
         color_discrete_map=color_map
     )
-    
+
     fig.update_layout(
+        title=construir_titulo_figura(titulo, subtitulo),
         yaxis={'categoryorder':'total ascending'},
         xaxis_title=label_eje_x,
         yaxis_title=label_eje_y,
@@ -444,7 +547,7 @@ def crear_grafico_conexiones(df_conexiones, rango_inicio=1, rango_fin=15, col_en
 
     return aplicar_estilo_legible(fig)
 
-def crear_grafico_frecuencia(df_frecuencia, top_n=10, col_categoria='Categoría', col_valor='Frecuencia', titulo="Gráfico de Frecuencia"):
+def crear_grafico_frecuencia(df_frecuencia, top_n=10, col_categoria='Categoría', col_valor='Frecuencia', titulo="Gráfico de Frecuencia", subtitulo=None):
     """
     Crea un gráfico de barras verticales para mostrar la frecuencia de categorías.
 
@@ -453,7 +556,8 @@ def crear_grafico_frecuencia(df_frecuencia, top_n=10, col_categoria='Categoría'
         top_n (int): El número de las N categorías principales a mostrar.
         col_categoria (str): Nombre de la columna de la categoría.
         col_valor (str): Nombre de la columna del conteo/frecuencia.
-        titulo (str): Título del gráfico.
+        titulo (str): Título del gráfico, o "" para no mostrar ninguno.
+        subtitulo (str): Línea secundaria opcional, bajo el título.
 
     Returns:
         plotly.graph_objs._figure.Figure: La figura de Plotly para mostrar.
@@ -467,12 +571,12 @@ def crear_grafico_frecuencia(df_frecuencia, top_n=10, col_categoria='Categoría'
         df_top,
         x=col_categoria,
         y=col_valor,
-        title=titulo,
         labels={col_categoria: col_categoria, col_valor: "Número de publicaciones"},
         text_auto=True # Muestra el valor directamente sobre las barras
     )
-    
+
     fig.update_layout(
+        title=construir_titulo_figura(titulo, subtitulo),
         xaxis_title=col_categoria,
         yaxis_title="Número de publicaciones",
         xaxis={'categoryorder':'total descending'} # Ordenar por frecuencia
@@ -480,16 +584,21 @@ def crear_grafico_frecuencia(df_frecuencia, top_n=10, col_categoria='Categoría'
 
     return aplicar_estilo_legible(fig)
 
-def crear_grafico_evolucion(df_evolucion, col_ano='Año publicación', col_valor='Frecuencia', col_categoria='Tipología', titulo="Evolución de tipologías por año"):
+def crear_grafico_evolucion(df_evolucion, col_ano='Año publicación', col_valor='Frecuencia', col_categoria='Tipología', titulo="Evolución de tipologías por año", subtitulo=None, huecos=None):
     """
     Crea un gráfico de líneas para mostrar la evolución de categorías a lo largo del tiempo.
+    Sombrea además, si se indican, los huecos del corpus (periodos sin ninguna
+    revista activa) para no sugerir que la ausencia de puntos en esos años es
+    una caída a cero en vez de una ausencia de datos.
 
     Args:
         df_evolucion (pd.DataFrame): DataFrame con año, categoría y valor.
         col_ano (str): Nombre de la columna del año.
         col_valor (str): Nombre de la columna del valor/frecuencia.
         col_categoria (str): Nombre de la columna de la categoría (para colorear las líneas).
-        titulo (str): Título del gráfico.
+        titulo (str): Título del gráfico, o "" para no mostrar ninguno.
+        subtitulo (str): Línea secundaria opcional, bajo el título.
+        huecos (list[tuple]): Salida de `calcular_huecos_corpus`, o None.
 
     Returns:
         plotly.graph_objs._figure.Figure: La figura de Plotly para mostrar.
@@ -497,12 +606,14 @@ def crear_grafico_evolucion(df_evolucion, col_ano='Año publicación', col_valor
     if df_evolucion.empty:
         return None
 
+    if huecos is None:
+        huecos = []
+
     fig = px.line(
         df_evolucion,
         x=col_ano,
         y=col_valor,
         color=col_categoria,
-        title=titulo,
         labels={
             col_ano: "Año de publicación",
             col_valor: "Número de publicaciones",
@@ -510,20 +621,45 @@ def crear_grafico_evolucion(df_evolucion, col_ano='Año publicación', col_valor
         },
         markers=True # Añadir marcadores a los puntos de datos para mayor claridad
     )
-    
+
     fig.update_layout(
+        title=construir_titulo_figura(titulo, subtitulo),
         xaxis_title="Año",
         yaxis_title="Número de publicaciones",
         legend_title_text='Tipología'
     )
 
+    for inicio_hueco, fin_hueco in huecos:
+        # Este eje agrupa por año completo (p. ej. el punto de 1910 resume todo
+        # 1910), mientras que el hueco viene de fechas exactas: si se sombreara
+        # directamente el rango decimal, el borde del hueco podía caer encima
+        # de un punto real (un año límite con datos parciales, como enero-marzo
+        # de 1910 antes de que la última revista activa cerrara). Por eso se
+        # sombrean solo los años que caen ENTEROS dentro del hueco, con medio
+        # año de margen hacia cada punto real vecino para que el sombreado
+        # tampoco toque la línea que lo conecta con ese punto.
+        primer_anio_vacio = math.ceil(_anio_decimal(inicio_hueco))
+        ultimo_anio_vacio = math.floor(_anio_decimal(fin_hueco))
+        if ultimo_anio_vacio < primer_anio_vacio:
+            continue  # el hueco no cubre ningún año completo en este eje de años enteros
+        x0, x1 = primer_anio_vacio - 0.5, ultimo_anio_vacio + 0.5
+        fig.add_vrect(x0=x0, x1=x1, fillcolor=COLOR_HUECO_CORPUS, line_width=0, layer='below')
+        fig.add_annotation(
+            x=(x0 + x1) / 2, y=1.0, yref='paper', yanchor='bottom',
+            text="sin revistas<br>en el corpus", showarrow=False, font=dict(size=10.5, color='#8a7a5a'),
+        )
+
     return aplicar_estilo_legible(fig)
 
 
-def crear_grafico_barras_apiladas_h(df_datos, col_x, col_y, col_color, titulo, label_x, label_y):
+def crear_grafico_barras_apiladas_h(df_datos, col_x, col_y, col_color, titulo, label_x, label_y, subtitulo=None):
     """
     Crea un gráfico de barras horizontales apiladas genérico.
     (h es de horizontal)
+
+    Args:
+        titulo (str): Título del gráfico, o "" para no mostrar ninguno.
+        subtitulo (str): Línea secundaria opcional, bajo el título.
     """
     if df_datos.empty:
         return None
@@ -534,12 +670,12 @@ def crear_grafico_barras_apiladas_h(df_datos, col_x, col_y, col_color, titulo, l
         y=col_y,
         color=col_color,
         orientation='h',
-        title=titulo,
         labels={col_x: label_x, col_y: label_y},
         text_auto=True
     )
-    
+
     fig.update_layout(
+        title=construir_titulo_figura(titulo, subtitulo),
         barmode='stack',
         yaxis={'categoryorder':'total ascending'}
     )
@@ -547,7 +683,7 @@ def crear_grafico_barras_apiladas_h(df_datos, col_x, col_y, col_color, titulo, l
     return aplicar_estilo_legible(fig)
 
 
-def crear_grafico_pictograma(datos, escala=100, columnas_grid=6, color_relleno='#1f77b4', color_vacio='#d9d9d9'):
+def crear_grafico_pictograma(datos, escala=100, columnas_grid=6, color_relleno='#1f77b4', color_vacio='#d9d9d9', titulo=None, subtitulo=None):
     """
     Crea un gráfico de pictogramas (waffle chart) para comparar magnitudes absolutas
     entre categorías: cada punto representa `escala` unidades, y todas las categorías
@@ -559,6 +695,10 @@ def crear_grafico_pictograma(datos, escala=100, columnas_grid=6, color_relleno='
         columnas_grid (int): Número de columnas de la cuadrícula de puntos por categoría.
         color_relleno (str): Color de los puntos "llenos".
         color_vacio (str): Color de los puntos "vacíos".
+        titulo (str): Título a usar. Si es None, se calcula uno automático
+                       ("Resumen general del corpus (...)"); pasar "" para no
+                       mostrar ningún título.
+        subtitulo (str): Línea secundaria opcional, bajo el título.
 
     Returns:
         plotly.graph_objs._figure.Figure: La figura de Plotly para mostrar.
@@ -603,10 +743,13 @@ def crear_grafico_pictograma(datos, escala=100, columnas_grid=6, color_relleno='
         fig.add_annotation(x=centro_x, y=filas_grid + 1.5, text=f"<b>{valor:,}</b>".replace(',', '.'), showarrow=False, font=dict(size=14))
         fig.add_annotation(x=centro_x, y=-1.5, text=categoria, showarrow=False, font=dict(size=11))
 
+    titulo_automatico = f"Resumen general del corpus (● = {escala} unidades)"
+    titulo = titulo_automatico if titulo is None else titulo
+
     fig.update_xaxes(visible=False, range=[-1.5, len(categorias) * espacio_categoria])
     fig.update_yaxes(visible=False, scaleanchor='x', scaleratio=1, range=[-3, filas_grid + 3])
     fig.update_layout(
-        title=f"Resumen general del corpus (● = {escala} unidades)",
+        title=construir_titulo_figura(titulo, subtitulo),
         height=450,
         margin=dict(t=80, b=40),
         plot_bgcolor='white',
@@ -686,7 +829,7 @@ def crear_grafico_cronologia_revistas(
 
     # --- Huecos del corpus: periodos sin ninguna revista activa ---
     for inicio_hueco, fin_hueco in huecos:
-        fig.add_vrect(x0=inicio_hueco, x1=fin_hueco, fillcolor='#f3efe6', line_width=0, layer='below')
+        fig.add_vrect(x0=inicio_hueco, x1=fin_hueco, fillcolor=COLOR_HUECO_CORPUS, line_width=0, layer='below')
         fig.add_annotation(
             x=inicio_hueco + (fin_hueco - inicio_hueco) / 2, y=1.0, yref='paper', yanchor='bottom',
             text="sin revistas<br>en el corpus", showarrow=False, font=dict(size=10.5, color='#8a7a5a'),
@@ -728,7 +871,7 @@ def crear_grafico_cronologia_revistas(
     if mostrar_marcas_numeros and not df_numeros.empty:
         fig.add_trace(go.Scatter(
             y=df_numeros[col_revista], x=df_numeros[col_fecha], mode='markers',
-            marker=dict(symbol='line-ns', size=11, line=dict(width=1.4, color='#1f4e8c')),
+            marker=dict(symbol='line-ns', size=11, line=dict(width=1.4, color='#0068c9')),
             showlegend=False, hoverinfo='skip',
         ))
 
@@ -753,12 +896,8 @@ def crear_grafico_cronologia_revistas(
     decada_fin = ((anio_max // 10) + 1) * 10
     margen_derecha_anios = max(10, round((decada_fin - decada_inicio) * 0.12))
 
-    texto_fuente = f" · {fuente_texto}" if fuente_texto else ""
     fig.update_layout(
-        title=dict(
-            text=f"{titulo}<br><sup style='color:#666'>{subtitulo}{texto_fuente}</sup>",
-            x=0, xanchor='left', font=dict(size=17),
-        ),
+        title=construir_titulo_figura(titulo, subtitulo, fuente_texto, x=0, xanchor='left', font=dict(size=17)),
         template='simple_white',
         height=max(320, 28 * len(orden) + 170),
         margin=dict(l=10, r=140, t=120, b=50),
