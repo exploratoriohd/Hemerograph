@@ -260,7 +260,22 @@ else: # Paso 1 completado, mostrar Paso 2 y 3
 
         if selected_cols_widget != st.session_state.selected_columns_for_analysis:
             st.session_state.selected_columns_for_analysis = selected_cols_widget
-            st.rerun() 
+            st.rerun()
+
+        st.markdown("###### País o ciudad de publicación de la revista (opcional)")
+        st.caption(
+            "Si tus datos ya traen el país o la ciudad donde se publicaba cada revista, selecciona esa columna "
+            "aquí: se usará en la página de Mapas para la 'Perspectiva por país de publicación'. Si no la tienes, "
+            "esa página permite asignarla manualmente o usar un catálogo de referencia."
+        )
+        opciones_col_pais_revista = ["(Ninguna)"] + all_cols
+        valor_previo_col_pais_revista = st.session_state.get('columna_pais_revista_datos') or "(Ninguna)"
+        indice_previo = opciones_col_pais_revista.index(valor_previo_col_pais_revista) if valor_previo_col_pais_revista in opciones_col_pais_revista else 0
+        columna_pais_revista_elegida = st.selectbox(
+            "Columna con el país o la ciudad de publicación de la revista:",
+            options=opciones_col_pais_revista, index=indice_previo, key="selector_columna_pais_revista",
+        )
+        st.session_state['columna_pais_revista_datos'] = None if columna_pais_revista_elegida == "(Ninguna)" else columna_pais_revista_elegida
 
         if st.session_state.selected_columns_for_analysis:
             st.success("🎉 ¡Configuración de datos completada! Ya puedes navegar a las páginas de análisis y visualización desde la barra lateral.")
