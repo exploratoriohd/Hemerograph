@@ -1241,4 +1241,4 @@ with col_nav1:
     st.page_link("views/mapas.py", label="**Análisis geográfico y mapas**", icon="🗺️", use_container_width=True)
 
 with col_nav2:
-    st.page_link("views/redes.py", label="**Análisis de redes**", icon="🕸️", use_container_width=True)
+    st.page_link("views/redes.py", label="**Espacio de autores**", icon="🕸️", use_container_width=True)

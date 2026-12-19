@@ -25,7 +25,7 @@ streamlit run app.py
 pytest
 ```
 
-No hay lint ni build configurados (ver `ROADMAP.md`, deuda técnica — no hay CI). `pytest` cubre por ahora solo las funciones puras de agregación en `components/data_processing*.py`; no hay tests de las vistas ni de las figuras de Plotly.
+No hay lint ni build configurados (ver `ROADMAP.md`, deuda técnica — no hay CI). `pytest` cubre las funciones puras de agregación en `components/data_processing*.py` y el paquete `espacio_autores/` (incluida una prueba headless de `views/redes.py` con `streamlit.testing`); no hay tests de las demás vistas ni de las figuras de Plotly.
 
 ## Arquitectura
 
@@ -52,9 +52,12 @@ Cada dominio (dashboard, mapas, redes, datos biográficos) sigue el mismo patró
 
 - **Decisión**: mantener esta separación al añadir funcionalidad nueva — no meter cálculos de pandas directamente en los archivos de `views/`, ni construir figuras dentro de `data_processing*.py`.
 
-### Redes de colaboración (`views/redes.py`)
-- **Decisión**: el grafo bimodal (revista–colaborador) se construye y analiza con **igraph** (no NetworkX) por rendimiento, incluyendo detección de comunidades (Leiden como algoritmo por defecto, con Louvain/walktrap/fastgreedy como alternativas). Solo se convierte a **NetworkX** al final, exclusivamente para las funciones de visualización que lo requieren (`components/visualization_networks.py`).
-- Las funciones costosas de `data_processing_networks.py` están cacheadas con `@st.cache_data` usando una `cache_key` explícita construida a partir de los filtros activos (años, revistas seleccionadas) — no confiar en el hashing automático de Streamlit sobre DataFrames grandes.
+### Espacio de autores (`views/redes.py`, paquete `espacio_autores/`, CLI `figuras_publicacion.py`)
+- **Decisión**: un único **mapa de fondo** de autores (al estilo del *Product Space*) se calcula una vez y se guarda en `mapa_coordenadas.csv` (+ `mapa_aristas.csv`, `mapa_informe.json` con la huella del corpus). Todas las vistas (web y figuras impresas) leen ese archivo y solo "encienden" autores: **nunca se recalculan posiciones** en la página. Para un corpus ampliado está el modo `--incremental`, que fija los nodos existentes.
+- Proximidad = min(P(B|A), P(A|B)) por co-presencia en revistas, por defecto con originales + sin clasificar (las traducciones no cuentan). `desconocido` es siempre una categoría aparte: **nunca se cuenta como original**. Esqueleto = árbol de expansión máxima + aristas ≥ umbral (0.5) con tope `max_vecinos`. Comunidades con Leiden (resolución 1.0) sobre la red de proximidad completa, con semilla fija.
+- Capas: `espacio_autores/mapa/` (cálculo, sin `st.*`), `seleccion/` (criterios, RCA, relatedness, mediadores; cada selección devuelve pregunta y pie), `dibujo/` (matplotlib para impresión; `dibujo/web.py` con Plotly `Scattergl`), `exportar/` (guardado determinista). La página web y el CLI usan las mismas funciones de selección y de exportación.
+- Salidas deterministas: semillas fijas, metadatos sin fecha, `svg.hashsalt`; texto SVG editable (`svg.fonttype='none'`, sin path effects en rótulos) y fuentes TrueType en PDF.
+- `components/data_processing_networks.py` y `components/visualization_networks.py` (grafo bimodal con igraph/NetworkX de la antigua página Redes) ya no los usa ninguna página.
 
 ### Datos geográficos (`views/mapas.py`)
 - **Decisión**: la resolución país → código ISO/región se hace vía un archivo de referencia versionado (`data/world.csv`, con columnas `ISO_A3_EH`, `REGION_WB`, `NAME_ES`), no vía una API externa ni geocodificación en tiempo real. Cualquier país nuevo en los datos de origen que no aparezca en `world.csv` no se podrá mapear.

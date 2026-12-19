@@ -1,195 +1,237 @@
-# pages/redes.py
-import streamlit as st
+# views/redes.py — Espacio de autores
+"""
+Espacio de autores al estilo del Product Space: un único mapa de fondo, con
+posiciones fijas, sobre el que cada selección (revista, década, país,
+comunidad, autor, traductor, mediadores) enciende autores.
+
+El mapa se construye una sola vez con los datos de Inicio y se guarda en
+`mapa_coordenadas.csv`; esta página lo lee y nunca recalcula posiciones.
+El botón de exportación usa la misma función que el CLI `figuras_publicacion.py`.
+"""
+import logging
+import os
+
 import pandas as pd
-import networkx as nx
-from components.data_processing_networks import (
-    crear_red_bimodal_ig, 
-    calcular_metricas_red_ig, 
-    proyectar_y_detectar_comunidades_ig
+import streamlit as st
+
+from espacio_autores.config import cargar_config
+from espacio_autores.datos import preparar_corpus
+from espacio_autores.dibujo.estilo import configurar_matplotlib
+from espacio_autores.dibujo.figuras import figura_vista
+from espacio_autores.dibujo.web import figura_web
+from espacio_autores.exportar import figura_a_bytes
+from espacio_autores.mapa.construir import (
+    ARCHIVO_COORDENADAS, cargar_mapa, construir_mapa, guardar_mapa, huella_corpus,
 )
-from components.visualization_networks import visualizar_red_estatica, visualizar_red_pyvis
-import streamlit.components.v1 as components
+from espacio_autores.seleccion.contexto import Contexto
+from espacio_autores.seleccion.criterios import seleccionar
+from espacio_autores.seleccion.mediadores import CRITERIOS_MEDIADORES
+from espacio_autores.seleccion.relatedness import relatedness_con, tabla_relatedness_revista
 
-st.set_page_config(page_title="Hemerograph - Análisis de Redes", layout="wide")
-st.title("🕸️ Análisis de redes de colaboración")
+logging.getLogger("adjustText").setLevel(logging.ERROR)
 
-# --- Inicialización del Estado ---
-if 'analysis_results' not in st.session_state:
-    st.session_state.analysis_results = None
+st.set_page_config(page_title="Hemerograph - Espacio de autores", layout="wide")
+st.title("🕸️ Espacio de autores")
+st.caption(
+    "Cada punto es un autor; la cercanía refleja la co-presencia en las mismas revistas. El mapa se calcula una vez "
+    "con todo el corpus y todas las vistas encienden autores sobre las mismas posiciones."
+)
 
-# --- Carga y Preparación de Datos ---
-# df_listo = st.session_state.get('processed_df')
 df_listo = st.session_state.get('final_df_to_analyze')
-
 if df_listo is None:
     st.warning("Primero debe cargar y configurar los datos en la página de '🏠 Inicio'.")
     st.stop()
 
-df_redes_base = df_listo.copy()
-COL_REVISTA, COL_COLABORADOR, COL_FECHA = 'Revista', 'Colaborador', 'Fecha Publicación'
+CONFIG = cargar_config()
+CLAVE_DATOS = st.session_state.get('data_cache_key', '') + f"_{len(df_listo)}_{'|'.join(map(str, df_listo.columns))}"
+NOMBRES_CRITERIO = {
+    "revista": "Revista", "decada": "Década", "pais": "País de publicación", "ciudad": "Ciudad de publicación",
+    "comunidad": "Comunidad", "autor": "Autor", "traductor": "Traductor", "mediadores": "Mediadores",
+}
+NOMBRES_FILTRO = {"todos": "Todos los textos", "original": "Solo originales", "traduccion": "Solo traducciones"}
 
-if 'Año' not in df_redes_base.columns and COL_FECHA in df_redes_base.columns:
-    df_redes_base['Año'] = pd.to_datetime(df_redes_base[COL_FECHA], errors='coerce').dt.year
-    df_redes_base.dropna(subset=['Año'], inplace=True)
-    df_redes_base['Año'] = df_redes_base['Año'].astype(int)
 
-# --- Controles en la Sidebar ---
-st.sidebar.header("Filtros y opciones para la red")
-anos_disponibles = sorted(df_redes_base['Año'].unique()) if 'Año' in df_redes_base else []
-if anos_disponibles:
-     range_ano_seleccionado = st.sidebar.slider("1. Filtrar por rango de años:", anos_disponibles[0], anos_disponibles[-1], (anos_disponibles[0], anos_disponibles[-1]))
-lista_revistas_red = sorted(df_redes_base[COL_REVISTA].dropna().unique())
-revistas_seleccionadas_red = st.sidebar.multiselect("2. Filtrar por revista(s):", lista_revistas_red, default=lista_revistas_red[:min(5, len(lista_revistas_red))])
+@st.cache_data(show_spinner=False)
+def _leer_csv_opcional(ruta):
+    return pd.read_csv(ruta, encoding="utf-8") if ruta and os.path.exists(ruta) else None
 
-st.sidebar.markdown("---")
-st.sidebar.header("Opciones de limpieza y análisis")
-exclude_anonyms = st.sidebar.checkbox("Excluir 'Anónimos'", value=True, help="Excluye las entradas donde el colaborador es 'Anónimo' o 'Anonym' del análisis.")
 
-st.sidebar.markdown("---")
-st.sidebar.header("Opciones de análisis y rendimiento")
-limit_nodes = st.sidebar.checkbox("Limitar nodos en la visualización estática", value=True)
-max_nodos_static = st.sidebar.number_input("Máximo de nodos (vista estática):", 10, 1000, 150, 25, disabled=not limit_nodes)
-calc_modularidad = st.sidebar.checkbox("Calcular modularidad (comunidades)", value=True)
-calc_interm = st.sidebar.checkbox("Calcular intermediación (lento)", value=False)
+@st.cache_data(show_spinner="Preparando el corpus…")
+def _preparar_corpus(_df, cache_key):
+    datos = CONFIG["datos"]
+    return preparar_corpus(_df, CONFIG, _leer_csv_opcional(datos["catalogo_revistas"]),
+                           _leer_csv_opcional(datos["world"]), _leer_csv_opcional(datos["alias_paises"]))
 
-# --- WIDGET DE ALGORITMOS ACTUALIZADO ---
-algoritmo_comunidad = st.sidebar.selectbox(
-    "Algoritmo de comunidad:",
-    options=['leiden', 'multilevel', 'walktrap', 'fastgreedy'], # Nuevas opciones
-    index=0, # 'leiden' por defecto por ser el más robusto
-    help="""
-    - **leiden**: (Recomendado) El más robusto. Opera directamente sobre la red bimodal.
-    - **multilevel**: Rápido y bueno para la mayoría de los casos (algoritmo de Louvain).
-    - **walktrap**: Bueno para encontrar comunidades bien definidas.
-    - **fastgreedy**: Un enfoque jerárquico rápido.
-    """,
-    disabled=not calc_modularidad
+
+@st.cache_resource(show_spinner=False)
+def _contexto(carpeta, marca_archivo, cache_key, _corpus):
+    mundo = _leer_csv_opcional(CONFIG["datos"]["world"])
+    nombres = None
+    if mundo is not None:
+        tabla = mundo.dropna(subset=["ISO_A3_EH", "NAME_ES"]).drop_duplicates("ISO_A3_EH")
+        nombres = dict(zip(tabla["ISO_A3_EH"], tabla["NAME_ES"]))
+    return Contexto(cargar_mapa(carpeta), _corpus, CONFIG, _leer_csv_opcional(CONFIG["datos"]["mediacion_traductores"]), nombres)
+
+
+corpus = _preparar_corpus(df_listo, CLAVE_DATOS)
+
+# --- Mapa guardado ---
+st.sidebar.header("Mapa de fondo")
+carpeta_mapa = st.sidebar.text_input(
+    "Carpeta del mapa:", value=st.session_state.get('espacio_carpeta_mapa', os.path.join("salida_espacio", "mapa")),
+    key="espacio_carpeta_mapa_v1",
+    help="Donde se guarda (o ya está) mapa_coordenadas.csv. El CLI usa `<salida>/mapa` de su config.",
+)
+ruta_coordenadas = os.path.join(carpeta_mapa, ARCHIVO_COORDENADAS)
+huella_actual = huella_corpus(corpus)
+existe = os.path.exists(ruta_coordenadas)
+huella_guardada = cargar_mapa(carpeta_mapa).informe.get("huella_corpus") if existe else None
+
+if not existe or huella_guardada != huella_actual:
+    if existe:
+        st.warning("El mapa guardado en esa carpeta se construyó con otro corpus. Puedes reconstruirlo con los datos actuales "
+                   "(cambiará las posiciones) o elegir otra carpeta.")
+    else:
+        st.info(f"No hay mapa en `{carpeta_mapa}`. Se construye una sola vez con los datos cargados en Inicio "
+                f"({corpus['autor'].nunique():,} autores, {len(corpus):,} textos); puede tardar unos minutos.".replace(",", "."))
+    if st.button("Construir el mapa de fondo", type="primary", key="boton_construir_mapa_v1"):
+        with st.spinner("Calculando proximidad, esqueleto, layout y comunidades…"):
+            guardar_mapa(construir_mapa(corpus, CONFIG), carpeta_mapa)
+        st.rerun()
+    st.stop()
+
+contexto = _contexto(carpeta_mapa, os.path.getmtime(ruta_coordenadas), CLAVE_DATOS, corpus)
+informe = contexto.mapa.informe
+st.sidebar.caption(
+    f"{informe.get('autores_layout', 0):,} autores en el mapa · {informe.get('aristas_esqueleto', 0):,} aristas · "
+    f"{informe.get('n_comunidades', 0)} comunidades (Q = {informe.get('modularidad_Q', 0)})".replace(",", ".")
 )
 
+# --- Selector ---
+st.sidebar.header("Selección")
+criterio = st.sidebar.selectbox("Encender autores por:", list(NOMBRES_CRITERIO), format_func=NOMBRES_CRITERIO.get, key="espacio_criterio_v1")
+opciones, valor = {}, None
 
-# --- Lógica Principal con Botón ---
-st.header("Configuración del análisis de la red")
-if not revistas_seleccionadas_red:
-    st.warning("Por favor, selecciona al menos una revista para empezar.")
+if criterio == "revista":
+    revistas = contexto.revistas
+    etiquetas = {r: f"{r} ({int(a)}–{int(b)})" if pd.notna(a) else r for r, a, b in zip(revistas["revista"], revistas["anio_min"], revistas["anio_max"])}
+    valor = st.sidebar.selectbox("Revista:", list(etiquetas), format_func=etiquetas.get, key="espacio_revista_v1")
+elif criterio == "decada":
+    decadas = sorted(int(d) for d in corpus["decada"].dropna().unique())
+    valor = st.sidebar.selectbox("Década:", decadas, format_func=lambda d: f"{d}s", key="espacio_decada_v1")
+elif criterio == "pais":
+    paises = sorted(corpus["pais_revista"].dropna().unique(), key=lambda p: contexto.nombres_pais.get(p, p))
+    if not paises:
+        st.info("Ninguna revista tiene país de publicación (ver `data/catalogo_revistas.csv` o la página Mapas).")
+        st.stop()
+    valor = st.sidebar.selectbox("País:", paises, format_func=lambda p: contexto.nombres_pais.get(p, p), key="espacio_pais_v1")
+elif criterio == "ciudad":
+    ciudades = sorted(corpus["ciudad_revista"].dropna().unique())
+    if not ciudades:
+        st.info("Ninguna revista tiene ciudad de publicación en el catálogo de revistas.")
+        st.stop()
+    valor = st.sidebar.selectbox("Ciudad:", ciudades, key="espacio_ciudad_v1")
+elif criterio == "comunidad":
+    valor = st.sidebar.selectbox("Comunidad:", contexto.comunidades, format_func=contexto.nombres_comunidad.get, key="espacio_comunidad_v1")
+elif criterio == "autor":
+    autores = contexto.coordenadas.sort_values("textos", ascending=False)["autor"].tolist()
+    valor = st.sidebar.selectbox("Autor:", autores, key="espacio_autor_v1")
+elif criterio == "traductor":
+    traductores = corpus.loc[corpus["tipo_texto"] == "traduccion", "traductor"].dropna().value_counts()
+    if traductores.empty:
+        st.info("El corpus no tiene datos de traductor.")
+        st.stop()
+    valor = st.sidebar.selectbox("Traductor:", traductores.index.tolist(),
+                                 format_func=lambda t: f"{t} ({traductores[t]})", key="espacio_traductor_v1")
 else:
-    if st.button("Generar análisis de red", type="primary", use_container_width=True):
-        df_filtrado = df_redes_base[
-            (df_redes_base[COL_REVISTA].isin(revistas_seleccionadas_red)) &
-            (df_redes_base['Año'] >= range_ano_seleccionado[0]) &
-            (df_redes_base['Año'] <= range_ano_seleccionado[1])
-        ]
+    nombres_criterios = {"participacion": "Participación (Guimerà–Amaral)", "paises": "Nº de países de sus revistas",
+                         "decadas": "Nº de décadas", "intermediacion": "Intermediación"}
+    opciones["criterios"] = st.sidebar.multiselect("Criterios combinados:", list(CRITERIOS_MEDIADORES), default=list(CRITERIOS_MEDIADORES),
+                                                   format_func=nombres_criterios.get, key="espacio_med_criterios_v1") or list(CRITERIOS_MEDIADORES)
+    opciones["min_textos"] = st.sidebar.number_input("Mínimo de textos:", 1, 500, 5, key="espacio_med_min_v1")
+    opciones["n"] = st.sidebar.slider("Nº de mediadores:", 10, 100, 50, key="espacio_med_n_v1")
+    opciones["incluir_traductores"] = st.sidebar.checkbox("Incluir traductores", value=True, key="espacio_med_trad_v1")
 
-        if exclude_anonyms:
-            anonym_labels = ['anónimo', 'anonymous', 'Anónimo', 'Anonymous', 'Redacción']
-            # Filtrar filas donde el colaborador (en minúsculas) no esté en nuestra lista de anónimos
-            df_filtrado = df_filtrado[~df_filtrado[COL_COLABORADOR].astype(str).str.lower().isin(anonym_labels)]
+if criterio in ("revista", "decada", "pais", "ciudad"):
+    opciones["filtro"] = st.sidebar.radio("Tipo de texto:", list(NOMBRES_FILTRO), format_func=NOMBRES_FILTRO.get, key="espacio_filtro_v1")
+if criterio in ("revista", "pais", "ciudad"):
+    opciones["modo"] = "rca" if st.sidebar.radio(
+        "Presencia:", ["Significativa (RCA ≥ 1)", "Simple (al menos un texto)"], key="espacio_modo_v1",
+    ).startswith("Significativa") else "simple"
+if criterio != "mediadores":
+    opciones["n_etiquetas"] = st.sidebar.slider("Autores con nombre:", 0, 40, 15, key="espacio_etiquetas_v1")
+color_por = "pais" if st.sidebar.radio("Color:", ["Comunidad", "País del autor"], key="espacio_color_v1") == "País del autor" else "comunidad"
+mostrar_revistas = st.sidebar.checkbox(
+    "Mostrar revistas", value=True, key="espacio_capa_revistas_v1",
+    help="Cuadrado en el centro de gravedad de los autores de cada revista (área ∝ autores en el mapa). "
+         "Las revistas no son nodos del mapa: no mueven a nadie.")
 
-        if df_filtrado.empty:
-            st.warning("No hay datos para los filtros seleccionados.")
-            st.session_state.analysis_results = None
-        else:
-            with st.spinner("Realizando análisis con igraph..."):
-                cache_key = f"{range_ano_seleccionado[0]}-{range_ano_seleccionado[1]}_{'_'.join(sorted(revistas_seleccionadas_red))}"
-                
-                # 1. Crear el grafo base con igraph (rápido)
-                G_ig = crear_red_bimodal_ig(df_filtrado, COL_REVISTA, COL_COLABORADOR, cache_key=cache_key)
-                # G_ig = crear_red_bimodal_ig(df_filtrado, COL_REVISTA, COL_COLABORADOR)
+# --- Vista ---
+try:
+    seleccion = seleccionar(contexto, criterio, valor, **opciones)
+except ValueError as error:
+    st.error(str(error))
+    st.stop()
 
-                
-                
-                mapa_comunidades, error_msg = None, None
-                if calc_modularidad:
-                    mapa_comunidades, error_msg = proyectar_y_detectar_comunidades_ig(G_ig, algoritmo=algoritmo_comunidad, cache_key=cache_key)
-                    # mapa_comunidades, error_msg = proyectar_y_detectar_comunidades_ig(G_ig, algoritmo=algoritmo_comunidad)
+autores_encendidos = seleccion.nodos["autor"].tolist() if seleccion.nodos is not None else []
+relatedness = relatedness_con(contexto, autores_encendidos) if autores_encendidos else None
 
-                metricas_globales, df_metricas_nodos = calcular_metricas_red_ig(G_ig, calc_interm, cache_key=cache_key)
-                # metricas_globales, df_metricas_nodos = calcular_metricas_red_ig(G_ig, calc_interm)
+st.subheader(seleccion.pregunta)
+try:
+    figura_interactiva = figura_web(contexto, seleccion, relatedness, color_por, mostrar_revistas=mostrar_revistas,
+                        revista_destacada=valor if criterio == "revista" else None)
+    # scrollZoom: zoom con la rueda del ratón (Plotly lo trae apagado); arrastrar desplaza el mapa.
+    st.plotly_chart(figura_interactiva, use_container_width=True, key="espacio_grafico_v1",
+                    config={"scrollZoom": True, "displaylogo": False})
+except Exception as e:
+    st.exception(e)
+st.caption(seleccion.pie)
+if mostrar_revistas:
+    st.caption("■ Revistas: centro de gravedad de sus autores en el mapa (ponderado por textos); área ∝ autores en el mapa. "
+               "Con nombre, las 20 revistas con más autores en el mapa (y la seleccionada); las demás, al pasar el ratón. "
+               "Una revista con autores muy dispersos (ver «dispersión» al pasar el ratón) queda entre sus grupos. "
+               "Rueda del ratón: zoom · arrastrar: desplazar · doble clic: volver a la vista completa.")
 
+# --- Tablas ---
+if criterio == "revista" and autores_encendidos:
+    with st.expander("Ausencias: autores cercanos que nunca publican en esta revista (relatedness)"):
+        st.dataframe(tabla_relatedness_revista(contexto, valor, autores_encendidos, n=50), hide_index=True, use_container_width=True)
+if criterio == "mediadores" and seleccion.tabla is not None:
+    with st.expander("Tabla de mediadores", expanded=True):
+        st.dataframe(seleccion.tabla, hide_index=True, use_container_width=True)
+if criterio == "autor" and seleccion.tabla is not None:
+    with st.expander(f"Revistas de {valor}", expanded=True):
+        st.dataframe(seleccion.tabla, hide_index=True, use_container_width=True)
+if seleccion.nodos is not None and not seleccion.nodos.empty:
+    with st.expander(f"Autores encendidos ({len(seleccion.nodos)})"):
+        tabla = seleccion.nodos[["autor", "tamano", "forma", "rca", "comunidad"]].copy()
+        tabla["comunidad"] = tabla["comunidad"].map(contexto.nombres_comunidad)
+        st.dataframe(tabla.rename(columns={"tamano": seleccion.etiqueta_tamano}), hide_index=True, use_container_width=True)
 
-                # # 2. Calcular modularidad y métricas con igraph (rápido)
-                # mapa_comunidades = proyectar_y_detectar_comunidades_ig(G_ig, cache_key=cache_key) if calc_modularidad else None
-                # metricas_globales, df_metricas_nodos = calcular_metricas_red_ig(G_ig, calc_interm, cache_key=cache_key)
-                
-                # --- CORRECCIÓN DEFINITIVA: Conversión Robusta a NetworkX ---
-                G_nx = nx.Graph()
-                
-                # 1. Añadir nodos con sus nombres de texto y atributos
-                for v in G_ig.vs:
-                    G_nx.add_node(v['name'], bipartite=v['type']) # El nodo es el nombre (ej. "Revista X")
-
-                # 2. Añadir las aristas usando los nombres de texto
-                edges_with_names = [(G_ig.vs[e.source]['name'], G_ig.vs[e.target]['name']) for e in G_ig.es]
-                G_nx.add_edges_from(edges_with_names)
-                # --- FIN DE LA CORRECCIÓN ---
-
-                # 4. Guardar resultados en el estado de la sesión
-                st.session_state.analysis_results = {
-                    "G_completo": G_nx, # Guardamos la versión networkx, ahora 100% compatible
-                    "metricas_globales": metricas_globales,
-                    "df_metricas_nodos": df_metricas_nodos,
-                    "mapa_comunidades": mapa_comunidades
-                }
-            st.success("Análisis con igraph completado.")
-
-# --- Visualización de Resultados ---
-if st.session_state.analysis_results:
-    results = st.session_state.analysis_results
-    G_completo = results["G_completo"]
-    df_metricas_nodos = results["df_metricas_nodos"]
-
-    st.header("Resultados del análisis")
-    st.subheader("Métricas Globales de la Red Completa")
-    col1, col2, col3 = st.columns(3)
-    col1.metric("Nodos totales", f"{results['metricas_globales']['Nodos']:,}")
-    col2.metric("Conexiones totales", f"{results['metricas_globales']['Conexiones']:,}")
-    col3.metric("Densidad de la red", f"{results['metricas_globales']['Densidad']:.4f}")
-    
-    st.subheader("Vista previa de la red")
-    G_visual_static = G_completo
-    df_metricas_static = df_metricas_nodos
-    if limit_nodes and G_completo.number_of_nodes() > max_nodos_static:
-        nodos_importantes = df_metricas_nodos.head(max_nodos_static)['Nodo'].tolist()
-        G_visual_static = G_completo.subgraph(nodos_importantes)
-        df_metricas_static = df_metricas_nodos[df_metricas_nodos['Nodo'].isin(nodos_importantes)]
-    
-    fig_estatica = visualizar_red_estatica(G_visual_static, df_metricas_static, results["mapa_comunidades"])
-    if fig_estatica:
-        st.pyplot(fig_estatica)
-    
-    with st.expander("🔬 Abrir visualización interactiva avanzada"):
-        st.info("Usa el panel de control inferior para activar la simulación física, cambiar el algoritmo de distribución y más.")
-        with st.spinner("Generando visualización interactiva..."):
-            #  html_source = visualizar_red_pyvis(G_completo, df_metricas_nodos, results["mapa_comunidades"], physics_enabled=False)
-            html_source = visualizar_red_pyvis(G_completo, df_metricas_nodos, results["mapa_comunidades"])
-        components.html(html_source, height=800, scrolling=True)
-
-    st.subheader("Tabla de métricas por nodo")
-    st.dataframe(df_metricas_nodos)
-    # if results["mapa_comunidades"]:
-    #     st.subheader("Resultados del Análisis de Comunidades")
-    #     df_comunidades = pd.DataFrame(results["mapa_comunidades"].items(), columns=['Colaborador', 'ID_Comunidad'])
-    #     st.dataframe(df_comunidades.sort_values(by='ID_Comunidad'))
-
-        # --- Mostrar tabla de comunidades si se calculó ---
-    if results["mapa_comunidades"]:
-        st.subheader("Resultados del análisis de comunidades")
-        df_comunidades = pd.DataFrame(results["mapa_comunidades"].items(), columns=['Nodo', 'ID_Comunidad'])
-        # Ahora la tabla puede contener revistas y colaboradores si se usó Leiden
-        st.dataframe(df_comunidades.sort_values(by='ID_Comunidad'))
-    # Si hubo un mensaje de error en la detección de comunidades, mostrarlo
-    elif 'error_msg' in results and results['error_msg']:
-        st.subheader("Resultados del análisis de comunidades")
-        st.error(results['error_msg'])
-
-    
+# --- Exportación (misma función que el CLI) ---
 st.markdown("---")
-st.header("Navegar a otras visualizaciones")
-st.markdown("Continúa tu análisis explorando otras perspectivas de los datos.")
+st.subheader("Exportar esta vista para impresión")
+col_formato, col_ancho, col_titulo = st.columns(3)
+formato = col_formato.selectbox("Formato:", ["pdf", "svg", "png"], key="espacio_export_formato_v1")
+ancho = col_ancho.selectbox("Ancho (mm):", [180, 170, 85], key="espacio_export_ancho_v1")
+con_titulo = col_titulo.checkbox("Título en forma de pregunta", value=False, key="espacio_export_titulo_v1")
+if st.button("Generar archivo", key="espacio_export_boton_v1"):
+    with st.spinner("Dibujando la figura…"):
+        configurar_matplotlib(CONFIG["figura"]["fuente"], CONFIG["figura"]["tamano_letra"])
+        figura = figura_vista(contexto, seleccion, ancho, color_por, CONFIG["figura"]["tamano_letra"], titulo=con_titulo)
+        st.session_state["espacio_export_bytes"] = (figura_a_bytes(figura, formato, CONFIG["figura"]["dpi"]), formato)
+        import matplotlib.pyplot as plt
+        plt.close(figura)
+if st.session_state.get("espacio_export_bytes"):
+    datos, formato_guardado = st.session_state["espacio_export_bytes"]
+    st.download_button("Descargar", data=datos, file_name=f"espacio_{criterio}.{formato_guardado}",
+                       mime={"pdf": "application/pdf", "svg": "image/svg+xml", "png": "image/png"}[formato_guardado],
+                       key="espacio_export_descarga_v1")
+    st.caption("Pie de figura: " + seleccion.pie)
 
+st.markdown("---")
 col_nav1, col_nav2 = st.columns(2)
-
 with col_nav1:
     st.page_link("views/dashboard.py", label="**Dashboard Integrado**", icon="📊", use_container_width=True)
-
 with col_nav2:
     st.page_link("views/mapas.py", label="**Análisis Geográfico y Mapas**", icon="🗺️", use_container_width=True)

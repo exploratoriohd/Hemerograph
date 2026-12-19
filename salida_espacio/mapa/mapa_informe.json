@@ -1,0 +1,148 @@
+{
+  "aristas_arbol": 899,
+  "aristas_esqueleto": 3869,
+  "autores_colocados_por_traduccion": 130,
+  "autores_corpus": 2389,
+  "autores_fuera_del_mapa": 1359,
+  "autores_layout": 900,
+  "componentes_esqueleto": 1,
+  "comunidades": [
+    {
+      "autores": 236,
+      "comunidad": 0,
+      "decada_mediana": 1900,
+      "pais_principal": "COL",
+      "revistas_principales": [
+        "Alpha (497)",
+        "Hispania (290)",
+        "Revista Moderna. (Enciclopedia colombiana) (275)"
+      ]
+    },
+    {
+      "autores": 187,
+      "comunidad": 1,
+      "decada_mediana": 1920,
+      "pais_principal": "COL",
+      "revistas_principales": [
+        "Sábado Revista Semanal (985)",
+        "Cyrano (129)",
+        "Caminos. Revista Quincenal de Letras (66)"
+      ]
+    },
+    {
+      "autores": 133,
+      "comunidad": 2,
+      "decada_mediana": 1890,
+      "pais_principal": "COL",
+      "revistas_principales": [
+        "Revista Moderna. (Enciclopedia colombiana) (309)",
+        "Revista Literaria. Publicación Mensual (303)",
+        "Revista Gris (199)"
+      ]
+    },
+    {
+      "autores": 123,
+      "comunidad": 3,
+      "decada_mediana": 1930,
+      "pais_principal": "COL",
+      "revistas_principales": [
+        "Claridad: revista semanal (413)",
+        "Cyrano (142)",
+        "Sábado Revista Semanal (138)"
+      ]
+    },
+    {
+      "autores": 84,
+      "comunidad": 4,
+      "decada_mediana": 1910,
+      "pais_principal": "COL",
+      "revistas_principales": [
+        "Hispania (305)",
+        "Revista Contemporánea (54)",
+        "Panida (9)"
+      ]
+    },
+    {
+      "autores": 46,
+      "comunidad": 5,
+      "decada_mediana": 1920,
+      "pais_principal": "COL",
+      "revistas_principales": [
+        "Cyrano (78)",
+        "Athenea (61)",
+        "La Revista (49)"
+      ]
+    },
+    {
+      "autores": 36,
+      "comunidad": 6,
+      "decada_mediana": 1910,
+      "pais_principal": "COL",
+      "revistas_principales": [
+        "Cvltura. Revista mensual (133)",
+        "Hojas de Poesía (16)",
+        "Revista Moderna. (Enciclopedia colombiana) (10)"
+      ]
+    },
+    {
+      "autores": 32,
+      "comunidad": 7,
+      "decada_mediana": 1940,
+      "pais_principal": "COL",
+      "revistas_principales": [
+        "Revista Femenina (108)",
+        "Cyrano (8)",
+        "Athenea (2)"
+      ]
+    },
+    {
+      "autores": 23,
+      "comunidad": 8,
+      "decada_mediana": 1940,
+      "pais_principal": "COL",
+      "revistas_principales": [
+        "Cántico (137)",
+        "Hojas de Poesía (80)",
+        "Caminos. Revista Quincenal de Letras (14)"
+      ]
+    }
+  ],
+  "grado_medio": 8.598,
+  "huella_corpus": "680089df018ace74",
+  "incremental": false,
+  "modularidad_Q": 0.4611,
+  "n_comunidades": 9,
+  "parametros": {
+    "comunidades": "leiden",
+    "iteraciones": 3000,
+    "layout": "fruchterman_reingold",
+    "max_vecinos": 4,
+    "medida": "min_condicional",
+    "min_textos": 2,
+    "red_comunidades": "proximidad",
+    "resolucion": 1.0,
+    "semilla": 42,
+    "textos_proximidad": "no_traducciones",
+    "umbral": 0.5,
+    "unidad": "revista"
+  },
+  "pares_con_proximidad": 85176,
+  "tamanos_comunidades": [
+    236,
+    187,
+    133,
+    123,
+    84,
+    46,
+    36,
+    32,
+    23
+  ],
+  "textos_por_tipo": {
+    "desconocido": 0,
+    "original": 8697,
+    "reproduccion": 0,
+    "traduccion": 876
+  },
+  "unidades_copresencia": 28
+}

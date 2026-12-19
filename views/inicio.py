@@ -4,38 +4,7 @@ from components.data_loader import list_available_datasets, load_selected_datase
 from components.data_type import corregir_tipos_de_datos
 from components.data_processing import calcular_frecuencia_colaboradores, preparar_csv_para_descarga
 from components.data_processing_bio import cargar_datos_biograficos, crear_dataset_unico, identificar_colaboradores
-
-# --- DEFINICIONES PARA CONSISTENCIA DE ESQUEMAS ---
-CORE_COLUMNS = [
-    "Colaborador", "Título", "Revista",
-    "Fecha Publicación", "Fascículo",
-    "Tipología", "Idioma", "Idioma Original", "Traducción", "Traductor"
-]
-
-RENAMING_MAP = {
-    # Colaborador
-    "Autor": "Colaborador", "Author": "Colaborador", "Nombre del Autor": "Colaborador", "AUTOR": "Colaborador", "Contributor": "Colaborador",
-    # Título Artículo
-    "Título": "Título", "Title": "Título", "Artículo": "Título", "TITULO": "Título", "Titulo": "Título", "Title": "Título", 
-    # Nombre Revista
-    "Magazine": "Revista", "Journal": "Revista", "NombreR": "Revista", "Revista": "Revista",
-    # Año Publicación (si la columna original es solo el año)
-    "Año": "Fecha Publicación", "Year": "Fecha Publicación", "ANIO": "Fecha Publicación", "Fecha-ISO": "Fecha Publicación", "Calculable_Issue_Date": "Fecha Publicación", "Fecha.ISO": "Fecha Publicación",
-    # Si tienes "Fecha Publicación" y necesitas extraer el año, eso se haría después de renombrar.
-    # "Fecha Publicación": "Fecha Publicación", # Mantener para posible extracción de año luego
-    # Número 
-    "Fasciculo":"Fascículo", "Issue": "Fascículo", "NumFasciculo": "Fascículo",
-    # Tipo Publicación
-    "Tipología": "Tipo Publicación", "Género Textual": "Tipo Publicación", "Categoría": "Tipo Publicación", "Tipo": "Tipología", "Type": "Tipología",
-    # Sección Original
-    # "Sección": "Sección Original", "Seccion": "Sección Original", "Nombre de Sección": "Sección Original",
-    "Lengua": "Idioma", "Language": "Idioma",
-    "Lengua Original": "Idioma Original", "Original Language": "Idioma Original", "LenguaOriginal": "Idioma Original",
-    "Traduccion": "Traducción",
-    "Translator": "Traductor", "Traductor": "Traductor"
-
-}
-# --- FIN DE DEFINICIONES DE ESQUEMAS ---
+from components.esquema import alinear_esquema
 
 #--- CONFIGURACIÓN DE LA APLICACIÓN ---
 
@@ -102,35 +71,7 @@ with st.sidebar:
             for i, df_original in enumerate(all_dataframes_to_process):
                 source_name = current_data_sources_names_list[i]
                 st.caption(f"Procesando: {source_name}")
-                df_aligned = pd.DataFrame()
-                original_cols_data = {col_name: df_original[col_name] for col_name in df_original.columns}
-                used_original_cols_for_core = set()
-
-                for core_col in CORE_COLUMNS:
-                    mapped_found = False
-                    for original_col_name_map, target_core_name_map in RENAMING_MAP.items():
-                        if target_core_name_map == core_col and original_col_name_map in original_cols_data:
-                            if original_col_name_map not in used_original_cols_for_core:
-                                df_aligned[core_col] = original_cols_data[original_col_name_map]
-                                used_original_cols_for_core.add(original_col_name_map)
-                                mapped_found = True
-                                break
-                    if not mapped_found and core_col in original_cols_data:
-                        if core_col not in used_original_cols_for_core:
-                            df_aligned[core_col] = original_cols_data[core_col]
-                            used_original_cols_for_core.add(core_col)
-                            mapped_found = True
-                    if not mapped_found:
-                        df_aligned[core_col] = pd.NA
-                
-                if keep_unmapped_columns:
-                    for original_col_name_extra, data_series_extra in original_cols_data.items():
-                        if original_col_name_extra not in used_original_cols_for_core:
-                            final_extra_col_name = RENAMING_MAP.get(original_col_name_extra, original_col_name_extra)
-                            if final_extra_col_name not in df_aligned.columns:
-                                df_aligned[final_extra_col_name] = data_series_extra
-                            elif final_extra_col_name == original_col_name_extra and original_col_name_extra not in df_aligned.columns:
-                                df_aligned[original_col_name_extra] = data_series_extra
+                df_aligned = alinear_esquema(df_original, conservar_no_mapeadas=keep_unmapped_columns)
                 aligned_dfs_list.append(df_aligned)
             
             if aligned_dfs_list:
@@ -329,5 +270,5 @@ with col_nav2:
     st.page_link("views/mapas.py", label="**Análisis Geográfico y Mapas**", icon="🗺️", use_container_width=True)
 
 with col_nav3:
-    st.page_link("views/redes.py", label="**Análisis de Redes**", icon="🕸️", use_container_width=True)
+    st.page_link("views/redes.py", label="**Espacio de autores**", icon="🕸️", use_container_width=True)
 
