@@ -26,13 +26,11 @@ PALETA_CATEGORICA_STREAMLIT = [
 ]
 
 
-# Color del contorno de resaltado en gráficos de barras. Siempre oscuro y fijo:
-# la mitad del contorno de cualquier barra linda con el fondo blanco del área
-# de trazado (no con otro segmento), así que un contorno claro se vuelve
-# invisible ahí sin importar qué tan oscuro sea el relleno resaltado. Un
-# contorno oscuro, en cambio, siempre se distingue del fondo blanco, y sigue
-# siendo perceptible incluso contra los rellenos más oscuros de la paleta.
-COLOR_BORDE_RESALTADO = '#000000'
+# Opacidad de las barras NO resaltadas cuando hay un elemento resaltado. Se
+# resalta atenuando el resto en vez de cambiar el color del elegido: así el
+# color conserva su significado (p. ej. la tipología en barras apiladas) y el
+# resaltado funciona igual en gráficos de un solo color y de varios.
+OPACIDAD_NO_RESALTADO = 0.25
 
 # Color de sombreado para los huecos del corpus (periodos sin ninguna revista
 # activa), compartido entre la cronología de revistas y cualquier otro
@@ -134,7 +132,7 @@ def resaltar_etiqueta_eje(fig, orden_categorias, categoria_resaltada, eje='y'):
     """
     Pone en negrita, en el eje indicado, la etiqueta de la categoría resaltada
     (p. ej. un colaborador seleccionado), sin tocar ningún color. Sirve como
-    refuerzo del resaltado por color/contorno: funciona igual sin importar el
+    refuerzo de `atenuar_barras_no_resaltadas`: funciona igual sin importar el
     color del elemento resaltado, porque no depende de él en absoluto.
 
     Args:
@@ -165,6 +163,33 @@ def resaltar_etiqueta_eje(fig, orden_categorias, categoria_resaltada, eje='y'):
         tickvals=orden_categorias,
         ticktext=texto_etiquetas,
     )
+    return fig
+
+
+def atenuar_barras_no_resaltadas(fig, categoria_resaltada, eje='y', opacidad=OPACIDAD_NO_RESALTADO):
+    """
+    Vuelve semitransparentes todas las barras cuya categoría (en el eje `eje`)
+    no sea `categoria_resaltada`, dejando la resaltada con opacidad completa.
+    Funciona también con barras apiladas: se aplica a cada traza, segmento por
+    segmento, así que el color de cada segmento conserva su significado.
+
+    Args:
+        fig (go.Figure): Figura de barras a modificar (en el lugar).
+        categoria_resaltada: Categoría a mantener opaca. Si es None, no hace nada.
+        eje (str): 'y' (barras horizontales) o 'x' (barras verticales).
+        opacidad (float): Opacidad de las barras no resaltadas (0-1).
+
+    Returns:
+        go.Figure: La misma figura recibida, para poder encadenar llamadas.
+    """
+    if categoria_resaltada is None:
+        return fig
+
+    for trace in fig.data:
+        categorias = trace.y if eje == 'y' else trace.x
+        if categorias is None:
+            continue
+        trace.marker.opacity = [1.0 if c == categoria_resaltada else opacidad for c in categorias]
     return fig
 
 
@@ -507,20 +532,6 @@ def crear_grafico_conexiones(df_conexiones, rango_inicio=1, rango_fin=15, col_en
     label_eje_x = "Número de revistas distintas"
     label_eje_y = col_entidad
 
-    # Lógica de resaltado por color
-    if highlight_item and highlight_item in df_top[col_entidad].values:
-        # Creamos una nueva columna condicional para el color
-        df_top['Color_Resaltado'] = df_top[col_entidad].apply(
-            lambda x: 'Resaltado' if x == highlight_item else 'Normal'
-        )
-        color_col = 'Color_Resaltado'
-        # Definimos los colores exactos (Naranja para resaltado, Azul para normal)
-        color_map = {'Resaltado': '#ff7f0e', 'Normal': '#1f77b4'}
-    else:
-        # Si no hay resaltado, color por defecto
-        color_col = None
-        color_map = None
-
     fig = px.bar(
         df_top,
         x=col_conexiones,
@@ -528,9 +539,14 @@ def crear_grafico_conexiones(df_conexiones, rango_inicio=1, rango_fin=15, col_en
         orientation='h',
         labels={col_conexiones: label_eje_x, col_entidad: label_eje_y},
         text=col_conexiones,
-        color=color_col,
-        color_discrete_map=color_map
     )
+    # Número al lado de la barra, no dentro; cliponaxis=False evita que se
+    # recorte la etiqueta de la barra más larga en el borde del área de trazado.
+    fig.update_traces(textposition='outside', cliponaxis=False)
+
+    # Resaltado: se atenúan las demás barras en vez de cambiar el color de la elegida.
+    if highlight_item and highlight_item in df_top[col_entidad].values:
+        atenuar_barras_no_resaltadas(fig, highlight_item, eje='y')
 
     fig.update_layout(
         title=construir_titulo_figura(titulo, subtitulo),
@@ -733,7 +749,7 @@ def crear_grafico_pictograma(datos, escala=100, columnas_grid=6, color_relleno='
             x=xs,
             y=ys,
             mode='markers',
-            marker=dict(size=13, color=colores, line=dict(width=0.5, color='white')),
+            marker=dict(symbol='square', size=13, color=colores, line=dict(width=0.5, color='white')),
             text=[f"{categoria}: {valor:,}".replace(',', '.')] * total_puntos,
             hoverinfo='text',
             showlegend=False,
@@ -743,7 +759,7 @@ def crear_grafico_pictograma(datos, escala=100, columnas_grid=6, color_relleno='
         fig.add_annotation(x=centro_x, y=filas_grid + 1.5, text=f"<b>{valor:,}</b>".replace(',', '.'), showarrow=False, font=dict(size=14))
         fig.add_annotation(x=centro_x, y=-1.5, text=categoria, showarrow=False, font=dict(size=11))
 
-    titulo_automatico = f"Resumen general del corpus (● = {escala} unidades)"
+    titulo_automatico = f"Resumen general del corpus (■ = {escala} unidades)"
     titulo = titulo_automatico if titulo is None else titulo
 
     fig.update_xaxes(visible=False, range=[-1.5, len(categorias) * espacio_categoria])

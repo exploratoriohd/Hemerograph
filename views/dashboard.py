@@ -17,7 +17,7 @@ from components.visualization import (
     mostrar_descarga_publicacion,
     construir_titulo_figura,
     widget_editor_titulo,
-    COLOR_BORDE_RESALTADO,
+    atenuar_barras_no_resaltadas,
     resaltar_etiqueta_eje,
     corregir_colores_placeholder_streamlit
 )
@@ -230,7 +230,7 @@ else:
 
             titulo_pictograma, subtitulo_pictograma = widget_editor_titulo(
                 clave="resumen_corpus",
-                titulo_auto=f"Resumen general del corpus (● = {escala_pictograma} unidades)",
+                titulo_auto=f"Resumen general del corpus (■ = {escala_pictograma} unidades)",
             )
             fig_resumen_corpus = crear_grafico_pictograma(
                 resumen_corpus, escala=escala_pictograma,
@@ -513,9 +513,8 @@ else:
 
                         # Streamlit sustituye, solo en su propio navegador, los colores por
                         # defecto de esta figura (ver corregir_colores_placeholder_streamlit).
-                        # Los resolvemos aquí mismo para que el cálculo de contraste del
-                        # contorno de resaltado (más abajo) trabaje sobre el color real, no
-                        # sobre el marcador interno que Streamlit todavía no ha traducido.
+                        # Los resolvemos aquí mismo para que la figura lleve los colores
+                        # reales y no el marcador interno que Streamlit todavía no ha traducido.
                         corregir_colores_placeholder_streamlit(fig_colab_tipologia)
 
                         # Ajustar el layout para que el colaborador con más frecuencia esté arriba
@@ -525,17 +524,10 @@ else:
                             yaxis_title="Colaborador"
                         )
 
-                        # Resaltar visualmente al colaborador seleccionado con un contorno en sus barras.
-                        # No se usa color de relleno porque el color ya codifica la Tipología. El
-                        # contorno es siempre oscuro (ver COLOR_BORDE_RESALTADO): la mitad de su
-                        # trazo linda con el fondo blanco del gráfico, así que un contorno claro
-                        # sería invisible ahí sin importar qué tan oscuro sea el relleno resaltado.
+                        # Resaltar al colaborador seleccionado atenuando las barras del resto.
+                        # No se usa color de relleno porque el color ya codifica la Tipología.
                         if colaborador_a_resaltar_tipologia:
-                            for trace in fig_colab_tipologia.data:
-                                anchos = [3 if y == colaborador_a_resaltar_tipologia else 0 for y in trace.y]
-                                colores = [COLOR_BORDE_RESALTADO if y == colaborador_a_resaltar_tipologia else 'rgba(0,0,0,0)' for y in trace.y]
-                                trace.marker.line.width = anchos
-                                trace.marker.line.color = colores
+                            atenuar_barras_no_resaltadas(fig_colab_tipologia, colaborador_a_resaltar_tipologia, eje='y')
 
                             # Refuerzo adicional: el nombre del colaborador resaltado también se
                             # pone en negrita en el eje, sin depender de ningún color.
