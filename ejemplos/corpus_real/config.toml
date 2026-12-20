@@ -1,0 +1,22 @@
+# Corpus real: revistas colombianas + modernismo y vanguardia (70 revistas),
+# normalizado con components/esquema.py (equivale al CSV que descarga Inicio).
+[datos]
+corpus = "ejemplos/corpus_real/corpus.csv"
+catalogo_revistas = "data/catalogo_revistas.csv"
+salida = "ejemplos/corpus_real"
+
+[mapa]
+textos_proximidad = "no_traducciones"   # originales + sin clasificar (fuera solo las traducciones) · "originales" · "todos"
+medida = "newman"                       # o "min_condicional", "jaccard", "coseno"
+min_textos = 2
+excluir_exclusivos = true               # autores de una sola revista fuera del layout
+esqueleto = "sdsm"                      # o "disparidad", "umbral" (regla anterior)
+alfa = 0.05
+
+[validacion]
+alfas = [0.01, 0.05, 0.1]
+
+[vista]
+criterio = "revista"
+valor = "Lectura Amena"
+n_etiquetas = 15

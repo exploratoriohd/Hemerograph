@@ -18,7 +18,7 @@ from espacio_autores.dibujo.figuras import (
     figura_arcos, figura_mapa_general, figura_paneles_selecciones, figura_tipos, figura_vista,
 )
 from espacio_autores.exportar import guardar_figura
-from espacio_autores.seleccion.criterios import NOMBRE_TIPO, mediadores, por_decada, por_revista
+from espacio_autores.seleccion.criterios import NOMBRE_TIPO, mediadores, opciones_presencia, por_decada, por_revista, textos_criterio
 from espacio_autores.seleccion.presencia import presencia_en_grupo
 from espacio_autores.seleccion.relatedness import tabla_relatedness_revista
 
@@ -38,6 +38,37 @@ CONFIG_FIGURAS = {
     "arcos_max": "auto",  # "auto" = 3 por revista (los pares más fuertes); un número; o 0 = todos
     "relatedness_n": 30,
 }
+
+
+# Qué textos entran en la proyección (`mapa.textos_proximidad`), explicado para pies y validación.
+EXPLICACION_TEXTOS = {
+    "no_traducciones": "originales y textos sin clasificar (y reproducciones); quedan fuera solo las traducciones identificadas",
+    "originales": "solo los textos marcados como originales; quedan fuera las traducciones y los textos sin clasificar",
+    "todos": "todos los textos, también las traducciones",
+}
+NOTA_ESQUELETO = ("El esqueleto es un recurso de visualización; comunidades y métricas se calculan sobre la proyección "
+                  "ponderada completa.")
+
+
+def texto_textos_proximidad(modo):
+    """'originales y textos sin clasificar (…); quedan fuera solo las traducciones identificadas.'"""
+    return EXPLICACION_TEXTOS.get(modo, modo) + "."
+
+
+NOMBRE_CORRECCION = {"fdr": "corrección FDR de Benjamini–Hochberg", "holm": "corrección de Holm", "ninguna": "sin corrección"}
+
+
+def _texto_esqueleto(esqueleto, total):
+    """'5692 aristas: 2167 significativas (SDSM, α = 0.05, corrección FDR…) y 3525 del árbol…'."""
+    if not esqueleto or esqueleto.get("metodo") == "umbral":
+        return f"{total} aristas"
+    metodo = "SDSM" if esqueleto["metodo"] == "sdsm" else "filtro de disparidad"
+    correccion = f", {NOMBRE_CORRECCION.get(esqueleto.get('correccion'), esqueleto.get('correccion'))}" if esqueleto["metodo"] == "sdsm" else ""
+    texto = f"{total} aristas: {esqueleto['aristas_metodo']} significativas ({metodo}, α = {esqueleto['alfa']}{correccion})"
+    if esqueleto.get("aristas_aportadas_por_arbol"):
+        texto += (f" y {esqueleto['aristas_aportadas_por_arbol']} de los árboles de expansión máxima que las conectan "
+                  f"({esqueleto['aristas_arbol_por_empates']} de ellas porque había aristas empatadas, que entran todas)")
+    return texto
 
 
 def opciones_figuras(config):
@@ -82,6 +113,72 @@ def tabla_tipos(conteos):
         tabla[f"pct_{tipo}"] = (100 * tabla[tipo] / total.where(total > 0)).round(1)
     tabla.insert(0, "total", total)
     return tabla
+
+
+def _unir_conteos(serie):
+    """'Revista A (12); Revista B (3)': valores por frecuencia, empates por orden alfabético."""
+    valores = serie.dropna().astype(str).str.strip()
+    conteo = valores[valores != ""].value_counts()
+    conteo = conteo.sort_index().sort_values(ascending=False, kind="mergesort")
+    return "; ".join(f"{v} ({n})" for v, n in conteo.items())
+
+
+def tabla_sin_clasificar_por_revista(corpus):
+    """
+    Para revisar a mano: por revista, textos sin clasificar (la fuente no dice
+    si son traducción) frente a originales y traducciones, y cuántos autores
+    solo tienen textos sin clasificar en ella.
+    """
+    conteos = corpus.pivot_table(index="revista", columns="tipo_texto", values="autor", aggfunc="size", fill_value=0) \
+        .reindex(columns=list(TIPOS_TEXTO), fill_value=0)
+    tabla = pd.DataFrame({
+        "anio_min": corpus.groupby("revista")["anio"].min(),
+        "anio_max": corpus.groupby("revista")["anio"].max(),
+        "textos": conteos.sum(axis=1),
+        "sin_clasificar": conteos["desconocido"],
+        "originales": conteos["original"],
+        "traducciones": conteos["traduccion"],
+        "reproducciones": conteos["reproduccion"],
+    })
+    tabla["pct_sin_clasificar"] = (100 * tabla["sin_clasificar"] / tabla["textos"]).round(1)
+    tipos_por_autor = corpus.groupby(["revista", "autor"])["tipo_texto"].agg(lambda t: set(t) == {"desconocido"})
+    tabla["autores"] = corpus.groupby("revista")["autor"].nunique()
+    tabla["autores_solo_sin_clasificar"] = tipos_por_autor.groupby(level="revista").sum().astype(int)
+    tabla.index.name = "revista"
+    return tabla.reset_index().sort_values(["sin_clasificar", "revista"], ascending=[False, True], kind="mergesort")
+
+
+def tabla_autores_sin_clasificar(corpus, n=50):
+    """
+    Los `n` autores con más textos sin clasificar, para revisarlos a mano:
+    en qué revistas están esos textos y si el autor tiene originales o
+    traducciones en otras revistas (que ayudan a decidir qué son).
+    """
+    sin = corpus[corpus["tipo_texto"] == "desconocido"]
+    conteo = sin.groupby("autor").size()
+    conteo = conteo.sort_index().sort_values(ascending=False, kind="mergesort").head(n)
+    filas = []
+    for autor, cuantos in conteo.items():
+        suyos = corpus[corpus["autor"] == autor]
+        revistas_sin = set(suyos.loc[suyos["tipo_texto"] == "desconocido", "revista"])
+        otras = suyos[~suyos["revista"].isin(revistas_sin)]
+        originales, traducciones = suyos[suyos["tipo_texto"] == "original"], suyos[suyos["tipo_texto"] == "traduccion"]
+        filas.append({
+            "autor": autor,
+            "textos_sin_clasificar": int(cuantos),
+            "revistas_sin_clasificar": _unir_conteos(suyos.loc[suyos["tipo_texto"] == "desconocido", "revista"]),
+            "textos_total": len(suyos),
+            "originales": len(originales),
+            "traducciones": len(traducciones),
+            "originales_en_otras_revistas": int((otras["tipo_texto"] == "original").sum()),
+            "traducciones_en_otras_revistas": int((otras["tipo_texto"] == "traduccion").sum()),
+            "revistas_con_originales": _unir_conteos(originales["revista"]),
+            "revistas_con_traducciones": _unir_conteos(traducciones["revista"]),
+            "anio_min": suyos["anio"].min(),
+            "anio_max": suyos["anio"].max(),
+            "pais_autor": suyos["pais_autor"].dropna().iloc[0] if suyos["pais_autor"].notna().any() else None,
+        })
+    return pd.DataFrame(filas)
 
 
 def tabla_autores_traducidos(contexto):
@@ -130,17 +227,25 @@ def generar_figuras(contexto, config, carpeta, catalogo=None):
     informe = contexto.mapa.informe
     tipos_corpus = contexto.corpus["tipo_texto"].value_counts()
     texto_tipos = ", ".join(f"{int(tipos_corpus.get(t, 0))} {NOMBRE_TIPO[t]}" for t in TIPOS_TEXTO if tipos_corpus.get(t, 0) or t != "reproduccion")
-    base_mapa = (f"Espacio de autores: cada punto es un autor con al menos {config['mapa']['min_textos']} textos; la cercanía "
-                 f"refleja la co-presencia en las mismas revistas (proximidad = mínimo de las probabilidades condicionales). "
-                 f"Corpus: {len(contexto.corpus)} textos ({texto_tipos}).")
+    base_mapa = (f"Espacio de autores: cada punto es un autor con al menos {config['mapa']['min_textos']} textos en al menos dos "
+                 f"revistas; la cercanía refleja la co-presencia en las mismas revistas (proyección de Newman, esqueleto SDSM). "
+                 f"Para la proyección cuentan {texto_textos_proximidad(config['mapa']['textos_proximidad'])} "
+                 f"Los {informe.get('autores_exclusivos', 0)} autores con todos sus textos en una sola revista no están en el mapa: "
+                 f"se cuentan en el tamaño del cuadrado de su revista. Corpus: {len(contexto.corpus)} textos ({texto_tipos}).")
+    presencia = opciones_presencia(contexto)
+    criterio_decada, caracteristico_decada = textos_criterio(presencia, "la década")
+    criterio_revista, caracteristico_revista = textos_criterio(presencia, "la revista")
     pies = {}
 
     # A — mapa general
     figura = figura_mapa_general(contexto, ancho, letra)
     _guardar(figura, carpeta, "fig_A_mapa_general", fig_cfg)
     pies["fig_A_mapa_general"] = (
-        f"{base_mapa} Color: {informe.get('n_comunidades')} comunidades detectadas por modularidad (Leiden, Q = "
-        f"{informe.get('modularidad_Q')}), rotuladas con su revista principal. Tamaño: nº de textos. "
+        f"{base_mapa} Esqueleto: {_texto_esqueleto(informe.get('esqueleto', {}), informe.get('aristas_esqueleto'))}"
+        + f". {NOTA_ESQUELETO} Color: {informe.get('n_comunidades')} comunidades detectadas por modularidad (Leiden, Q = "
+        f"{informe.get('modularidad_Q')}, resolución {config['mapa']['resolucion']}), "
+        + ("con nombres provisionales (comunidades.yaml). " if contexto.nombres_comunidades_usuario else "nombradas por sus revistas con más autores. ")
+        + "Tamaño: nº de textos. "
         f"Anillos: {informe.get('autores_colocados_por_traduccion', 0)} autores que solo entran por traducciones, colocados en el "
         f"centro de gravedad de las revistas que los traducen (no influyen en el layout).")
 
@@ -157,9 +262,10 @@ def generar_figuras(contexto, config, carpeta, catalogo=None):
                                         color_por, letra, opciones["n_etiquetas_paneles"])
     _guardar(figura, carpeta, "fig_B_decadas", fig_cfg)
     pies["fig_B_decadas"] = (
-        f"{base_mapa} Cada panel enciende a los autores con al menos un texto en la década"
-        + (" y, a su derecha, solo a los que circulan traducidos en ella" if opciones["paneles_traducciones"] else "")
-        + ". Tamaño: nº de textos en la década (misma escala en todos los paneles). "
+        f"{base_mapa} Cada panel enciende a los autores con {criterio_decada}"
+        + (" y, a su derecha, lo mismo contando solo traducciones" if opciones["paneles_traducciones"] else "")
+        + f"; color pleno: {caracteristico_decada}; color claro: el resto. Los textos sin año no entran en ninguna década. "
+        + "Tamaño: nº de textos en la década (misma escala en todos los paneles). "
         + " ".join(f"{t}: {len(s.nodos)} autores del mapa ({sum(s.resumen_tipos.values())} textos)." for s, t in zip(selecciones, titulos)))
 
     # C — revistas
@@ -168,19 +274,20 @@ def generar_figuras(contexto, config, carpeta, catalogo=None):
     for revista in revistas:
         rango = contexto.revistas.set_index("revista").loc[revista]
         etiqueta = f"{revista[:30]} ({int(rango['anio_min'])}–{int(rango['anio_max'])})" if pd.notna(rango["anio_min"]) else revista[:30]
-        selecciones.append(por_revista(contexto, revista, "todos", "rca", opciones["n_etiquetas_paneles"]))
+        selecciones.append(por_revista(contexto, revista, "todos", n_etiquetas=opciones["n_etiquetas_paneles"]))
         titulos.append(etiqueta)
         if opciones["paneles_traducciones"]:
-            selecciones.append(por_revista(contexto, revista, "traduccion", "rca", opciones["n_etiquetas_paneles"]))
+            selecciones.append(por_revista(contexto, revista, "traduccion", n_etiquetas=opciones["n_etiquetas_paneles"]))
             titulos.append("traducciones")
     figura = figura_paneles_selecciones(contexto, selecciones, titulos, ancho, _columnas(ancho, len(selecciones), opciones["paneles_traducciones"]),
                                         color_por, letra, opciones["n_etiquetas_paneles"])
     _guardar(figura, carpeta, "fig_C_revistas", fig_cfg)
     pies["fig_C_revistas"] = (
-        f"{base_mapa} Cada panel enciende a los autores con presencia significativa en una revista (RCA ≥ 1: la proporción "
-        f"de sus textos en la revista es al menos su proporción en el corpus)"
+        f"{base_mapa} Cada panel enciende a los autores con {criterio_revista}; color pleno: {caracteristico_revista}; "
+        f"color claro: el resto"
         + ("; el panel contiguo, lo mismo calculado solo con traducciones" if opciones["paneles_traducciones"] else "")
-        + ". Tamaño: nº de textos en la revista (misma escala en todos los paneles). "
+        + ". Cuadrado negro: la revista; cuadrados grises: las demás, con nombre las más cercanas por autores compartidos. "
+        + "Tamaño: nº de textos en la revista (misma escala en todos los paneles). "
         + " ".join(s.pie.split(". Encendidos")[0].split(": autores con")[0] + f": {len(s.nodos)} autores encendidos"
                    + (" (traducciones)" if s.filtro_tipo == "traduccion" else "") + "." for s in selecciones))
 
@@ -215,17 +322,27 @@ def generar_figuras(contexto, config, carpeta, catalogo=None):
         .to_csv(os.path.join(carpeta, "tabla_tipos_por_revista.csv"), encoding="utf-8", lineterminator="\n")
     por_decada_tipos = contexto.corpus.dropna(subset=["decada"]).pivot_table(index="decada", columns="tipo_texto", values="autor", aggfunc="size", fill_value=0)
     tabla_tipos(por_decada_tipos).to_csv(os.path.join(carpeta, "tabla_tipos_por_decada.csv"), encoding="utf-8", lineterminator="\n")
+    tabla_sin_clasificar_por_revista(contexto.corpus).to_csv(os.path.join(carpeta, "tabla_sin_clasificar_por_revista.csv"), index=False,
+                                                              encoding="utf-8", lineterminator="\n")
+    sin_clasificar = tabla_autores_sin_clasificar(contexto.corpus)
+    sin_clasificar["en_mapa"] = sin_clasificar["autor"].isin(contexto.coordenadas.index)
+    sin_clasificar["exclusivo_de"] = sin_clasificar["autor"].map(contexto.exclusivos.set_index("autor")["revista"])
+    sin_clasificar.to_csv(os.path.join(carpeta, "tabla_autores_sin_clasificar.csv"), index=False, encoding="utf-8", lineterminator="\n")
     tabla_autores_traducidos(contexto).to_csv(os.path.join(carpeta, "tabla_autores_traducidos.csv"), index=False, encoding="utf-8", lineterminator="\n")
 
     presencias, relacionados = [], []
     for revista in contexto.revistas["revista"]:
-        presencia = presencia_en_grupo(contexto.corpus, contexto.corpus["revista"] == revista, TIPOS_TEXTO, "rca")
-        presencias.append(presencia.assign(revista=revista, en_mapa=presencia["autor"].isin(contexto.coordenadas.index)))
-        encendidos = presencia.loc[presencia["encendido"].astype(bool), "autor"]
+        tabla = presencia_en_grupo(contexto.corpus, contexto.corpus["revista"] == revista, TIPOS_TEXTO, presencia["modo"],
+                                   presencia["min_textos"], presencia["proporcion"])
+        presencias.append(tabla.assign(revista=revista, en_mapa=tabla["autor"].isin(contexto.coordenadas.index),
+                                       exclusivo=tabla["autor"].isin(contexto.exclusivos["autor"])))
+        encendidos = tabla.loc[tabla["encendido"].astype(bool), "autor"]
         relacion = tabla_relatedness_revista(contexto, revista, encendidos, n=opciones["relatedness_n"])
         relacionados.append(relacion.assign(revista=revista))
-    columnas = ["revista", "autor", "textos_grupo", "textos_corpus", "rca", "encendido", "forma", "en_mapa"]
-    pd.concat(presencias)[columnas].rename(columns={"textos_grupo": "textos_revista", "encendido": "presencia_significativa"}) \
+    columnas = ["revista", "autor", "textos_grupo", "textos_referencia", "proporcion", "encendido", "caracteristico", "rca", "forma",
+                "en_mapa", "exclusivo"]
+    pd.concat(presencias)[columnas].rename(columns={"textos_grupo": "textos_revista", "textos_referencia": "textos_autor",
+                                                   "encendido": "presencia", "rca": "rca_dato"}) \
         .to_csv(os.path.join(carpeta, "tabla_presencia_por_revista.csv"), index=False, encoding="utf-8", lineterminator="\n")
     relacionados = pd.concat(relacionados)
     relacionados[["revista"] + [c for c in relacionados.columns if c != "revista"]] \

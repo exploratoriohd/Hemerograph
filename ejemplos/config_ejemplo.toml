@@ -1,0 +1,91 @@
+# Configuración de ejemplo para figuras_publicacion.py, con todas las opciones.
+# Solo hace falta escribir lo que cambia respecto a los valores por defecto
+# (espacio_autores/config.py y CONFIG_FIGURAS en espacio_autores/publicacion.py).
+# Las rutas son relativas a la carpeta del repositorio.
+
+[datos]
+# CSV ya normalizado (mismas columnas que deja la página Inicio: Colaborador,
+# Revista, "Fecha Publicación", Traducción, …). Para exportarlo desde la app o
+# desde los CSV de data/models/, ver ejemplos/LEEME.md.
+corpus = "ejemplos/corpus_real/corpus.csv"
+catalogo_revistas = "data/catalogo_revistas.csv"   # país/ciudad de cada revista
+salida = "salida_espacio"                          # se crean <salida>/mapa, /validacion y /figuras
+
+[filtros]
+# Firmas que no identifican a una persona: quedan fuera del corpus.
+anonimos = ["Anónimo", "Anonymous", "Anonym", "n.I.", "Redacción", "Anónimos", "Contributor name unreadable",
+            "Editorial department"]   # candidatas: tabla_firmas_no_personales.csv
+excluir_iniciales = true                # "J.", "Ch.", "V. E.": unirían a personas distintas en un nodo
+
+[mapa]
+textos_proximidad = "no_traducciones"   # originales + sin clasificar: fuera solo las traducciones identificadas · "originales" · "todos"
+medida = "newman"                       # proyección de Newman: cada revista aporta 1/(n-1) a cada par de sus autores
+                                        # · "min_condicional" (min(P(B|A), P(A|B))) · "jaccard" · "coseno"
+min_textos = 2                          # autores con al menos N textos entran en el layout
+excluir_exclusivos = true               # autores con todos sus textos en una revista: fuera del layout,
+                                        # contados en el tamaño del cuadrado de su revista
+esqueleto = "sdsm"                      # SDSM (Neal; modelo nulo BiCM) · "disparidad" (Serrano) ·
+                                        # "umbral" (regla anterior: árbol + aristas >= umbral, tope max_vecinos)
+alfa = 0.05                             # nivel de significación de SDSM / disparidad
+correccion = "ninguna"                  # SDSM: comparaciones múltiples · "fdr" (Benjamini–Hochberg) · "holm". El esqueleto solo se dibuja
+                                        # Si el esqueleto queda desconectado se añaden los árboles de expansión
+                                        # máxima de la proyección que unen sus componentes (sin desempatar por orden).
+min_autores_periodo = 150               # por debajo, no hay mapa de periodo (la web lo desactiva; el CLI da error)
+layout = "fruchterman_reingold"         # o "forceatlas2"
+iteraciones = 3000
+semilla = 42
+comunidades = "leiden"                  # o "louvain"
+resolucion = 0.75                       # Leiden; ver `resoluciones` para elegirla
+
+[presencia]
+# Autores encendidos en una revista, país, ciudad o rango de años. Con filtro de
+# años, N se cuenta dentro del rango y P siempre sobre todos los textos del autor en el corpus.
+modo = "minimo"                         # al menos N textos · "caracteristico" · "simple" (al menos uno)
+min_textos = 2                          # N
+proporcion = 0.3333333333333333         # P: autor característico = al menos N textos y al menos P de sus textos ahí
+
+[vista]
+# Subcomando `vista` del CLI (la web tiene los mismos controles).
+criterio = "revista"                    # revista, rango, pais, ciudad, comunidad, autor, traductor, mediadores
+valor = ""                              # vacío = la revista con más textos
+filtro = "todos"                        # o "original", "traduccion"
+rango = []                              # p. ej. [1906, 1910]; los textos sin año quedan fuera
+rangos = []                             # p. ej. [[1900, 1909], [1910, 1919]]: small multiples
+modo_rango = "global"                   # mismo mapa · "periodo" (recalcula el mapa con el rango: mapa_<a1>_<a2>.csv)
+n_etiquetas = 15                        # rótulos en la figura impresa (10–20)
+n_etiquetas_web = 10
+revistas_cercanas = 5                   # revistas con nombre (gris) junto a la seleccionada
+mostrar_exclusivos = false              # disco de autores exclusivos alrededor de su revista
+titulo = false                          # false: sin título (la pregunta va en el pie) · true: la pregunta · "texto": ese título
+color_por = "comunidad"                 # o "pais"
+
+[validacion]
+alfas = [0.01, 0.05, 0.1]
+correcciones = ["fdr", "holm", "ninguna"]   # se comparan con el alfa del mapa
+comparar_disparidad = true
+resoluciones = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]   # también para `resoluciones`
+semillas_estabilidad = 20               # `resoluciones`: semillas de Leiden por resolución (estabilidad = NMI media)
+comparar_todos_los_textos = true        # mapa con originales vs mapa con todos los textos
+
+[figura]
+ancho_mm = 180                          # 85 (una columna) o 170–180 (doble)
+fuente = "DejaVu Sans"
+tamano_letra = 7
+formatos = ["png", "svg", "pdf"]
+dpi = 600                               # PNG (web y CLI)
+
+[figuras]
+decadas = "auto"                        # o una lista: [1900, 1910, 1920, 1930]
+max_decadas = 8
+revistas = []                           # 3–6 nombres para la Fig. C; vacío = las 4 con más textos
+paneles_traducciones = true             # panel "traducciones" junto a cada década/revista
+n_etiquetas = 15
+n_etiquetas_paneles = 5
+color_por = "comunidad"                 # o "pais"
+titulo = false                          # título en forma de pregunta en las figuras de un panel
+mediadores_criterios = ["participacion", "paises", "decadas", "intermediacion"]
+mediadores_min_textos = 5
+mediadores_n = 50
+arcos_min_compartidos = 3
+arcos_max = "auto"                      # 3 pares por revista; un número; o 0 = todos
+relatedness_n = 30

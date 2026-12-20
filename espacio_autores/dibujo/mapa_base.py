@@ -30,13 +30,16 @@ def relacion_aspecto(coordenadas):
     return float((y.max() - y.min()) / max(x.max() - x.min(), 1e-9))
 
 
-def dibujar_aristas(eje, coordenadas, aristas, alfa=0.12, grosor=0.25, gid="aristas"):
+def dibujar_aristas(eje, coordenadas, aristas, alfa=0.12, grosor=0.25, gid="aristas", color=COLOR_ARISTA, zorder=1, solo_entre=None):
+    """Aristas del esqueleto; con `solo_entre` (conjunto de autores), solo las que unen a dos de ellos."""
     posicion = coordenadas.set_index("autor")[["x", "y"]]
     validas = aristas["autor_i"].isin(posicion.index) & aristas["autor_j"].isin(posicion.index)
+    if solo_entre is not None:
+        validas &= aristas["autor_i"].isin(solo_entre) & aristas["autor_j"].isin(solo_entre)
     origen = posicion.loc[aristas.loc[validas, "autor_i"]].to_numpy()
     destino = posicion.loc[aristas.loc[validas, "autor_j"]].to_numpy()
     segmentos = np.stack([origen, destino], axis=1)
-    coleccion = LineCollection(segmentos, colors=COLOR_ARISTA, linewidths=grosor, alpha=alfa, zorder=1)
+    coleccion = LineCollection(segmentos.reshape(-1, 2, 2), colors=color, linewidths=grosor, alpha=alfa, zorder=zorder)
     coleccion.set_gid(gid)
     eje.add_collection(coleccion)
     return coleccion

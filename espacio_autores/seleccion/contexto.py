@@ -6,15 +6,43 @@ así que una misma selección da el mismo resultado en ambos.
 
 Funciones puras, sin `st.*`.
 """
+import os
 from functools import cached_property
 
 import numpy as np
 import pandas as pd
 
 from espacio_autores.datos import TIPOS_TEXTO, tipos_para_proximidad
-from espacio_autores.dibujo.estilo import colores_por_grupo
-from espacio_autores.mapa.construir import POSICION_LAYOUT
-from espacio_autores.mapa.proximidad import matriz_presencia
+from espacio_autores.dibujo.estilo import GRIS_OTROS, OKABE_ITO
+from espacio_autores.mapa.construir import POSICION_LAYOUT, textos_en_rango
+from espacio_autores.mapa.proximidad import matriz_presencia, pesos_newman
+
+# Nombres de comunidad opcionales, en la carpeta del mapa: {1: "Vanguardia", "C2": "Modernismo"}.
+ARCHIVO_NOMBRES_COMUNIDADES = "comunidades.yaml"
+# Disco de autores exclusivos alrededor de su revista (espiral de Vogel, sin rejilla).
+ANGULO_AUREO = np.pi * (3 - np.sqrt(5))
+PASO_DISCO = 0.011
+
+
+def leer_nombres_comunidades(ruta):
+    """
+    Lee `comunidades.yaml` (id -> nombre). Los id son los que muestra el mapa
+    (1, 2, ... o "C1", "C2", ...). Devuelve {comunidad interna (0, 1, ...): nombre}.
+    """
+    if not ruta or not os.path.exists(ruta):
+        return {}
+    import yaml
+    with open(ruta, encoding="utf-8") as archivo:
+        datos = yaml.safe_load(archivo) or {}
+    if not isinstance(datos, dict):
+        raise ValueError(f"{ruta}: se esperaba un diccionario id -> nombre")
+    nombres = {}
+    for clave, nombre in datos.items():
+        texto = str(clave).strip().upper().removeprefix("C")
+        if not texto.isdigit() or int(texto) < 1:
+            raise ValueError(f"{ruta}: id de comunidad no válido: {clave!r} (usa 1, 2, ... o C1, C2, ...)")
+        nombres[int(texto) - 1] = str(nombre).strip()
+    return nombres
 
 # Filtro por tipo de texto que aceptan todos los criterios.
 FILTROS_TIPO = {
@@ -41,7 +69,7 @@ class Contexto:
         nombres_pais (dict): opcional; ISO3 -> nombre, para títulos y leyendas.
     """
 
-    def __init__(self, mapa, corpus, config, mediacion_traductores=None, nombres_pais=None):
+    def __init__(self, mapa, corpus, config, mediacion_traductores=None, nombres_pais=None, nombres_comunidades=None):
         self.nombres_pais = nombres_pais or {}
         self.mapa = mapa
         self.corpus = corpus
@@ -49,6 +77,11 @@ class Contexto:
         self.mediacion_traductores = mediacion_traductores
         self.coordenadas = mapa.coordenadas.set_index("autor", drop=False)
         self.aristas = mapa.aristas
+        self.exclusivos = mapa.exclusivos
+        self.nombres_comunidades_usuario = nombres_comunidades or {}
+        # Mapa de un periodo (modo de rango "periodo"): (año inicial, año final); None = mapa global.
+        rango = mapa.informe.get("rango")
+        self.rango_mapa = (int(rango[0]), int(rango[1])) if rango else None
 
     @cached_property
     def comunidades(self):
@@ -56,17 +89,41 @@ class Contexto:
 
     @cached_property
     def colores_comunidad(self):
-        return colores_por_grupo(self.comunidades)
+        """
+        Color por id de comunidad (C1 = primer color, …), no por orden entre las
+        presentes: en un mapa de periodo, alineado con el global, una comunidad
+        conserva el color que tiene en el mapa global aunque falten otras.
+        """
+        return {c: OKABE_ITO[c] if 0 <= c < len(OKABE_ITO) else GRIS_OTROS for c in self.comunidades}
+
+    @cached_property
+    def revistas_por_comunidad(self):
+        """comunidad -> revistas ordenadas por nº de autores (del layout) de esa comunidad que publican en ellas."""
+        layout = self.coordenadas[self.coordenadas["posicion"] == POSICION_LAYOUT]
+        pares = self.corpus[self.corpus["autor"].isin(layout.index)].drop_duplicates(["autor", "revista"])
+        pares = pares.assign(comunidad=pares["autor"].map(layout["comunidad"]).astype(int))
+        conteo = pares.groupby(["comunidad", "revista"]).size().rename("autores").reset_index()
+        conteo = conteo.sort_values(["comunidad", "autores", "revista"], ascending=[True, False, True], kind="mergesort")
+        return {int(c): list(g["revista"]) for c, g in conteo.groupby("comunidad")}
 
     @cached_property
     def nombres_comunidad(self):
-        """'C1 · Revista principal' para cada comunidad (de `describir_comunidades`)."""
-        nombres = {c: f"C{c + 1}" for c in self.comunidades}
-        for fila in self.mapa.informe.get("comunidades", []):
-            principales = fila.get("revistas_principales") or []
-            if principales:
-                revista = principales[0].rsplit(" (", 1)[0]
-                nombres[int(fila["comunidad"])] = f"C{int(fila['comunidad']) + 1} · {revista}"
+        """
+        'C1 (Alpha, Trofeos, …)': las 2–3 revistas con más autores de la
+        comunidad (la tercera solo si el nombre no queda largo), con '…' si la
+        comunidad tiene más revistas. `comunidades.yaml` los sustituye.
+        """
+        nombres = {}
+        for comunidad in self.comunidades:
+            if comunidad in self.nombres_comunidades_usuario:
+                nombres[comunidad] = self.nombres_comunidades_usuario[comunidad]
+                continue
+            revistas = self.revistas_por_comunidad.get(comunidad, [])
+            elegidas = revistas[:2]
+            if len(revistas) > 2 and len(", ".join(revistas[:3])) <= 45:
+                elegidas = revistas[:3]
+            resto = ", …" if len(revistas) > len(elegidas) else ""
+            nombres[comunidad] = f"C{comunidad + 1} ({', '.join(elegidas)}{resto})" if elegidas else f"C{comunidad + 1}"
         return nombres
 
     @cached_property
@@ -115,7 +172,10 @@ class Contexto:
         n_i, n_j = n_unidades[:, None], n_unidades[[indice[a] for a in destino]][None, :]
         medida = self.config["mapa"]["medida"]
         with np.errstate(divide="ignore", invalid="ignore"):
-            if medida == "min_condicional":
+            if medida == "newman":
+                ponderada = presencia @ (presencia[[indice[a] for a in destino]].multiply(pesos_newman(presencia)[None, :])).T
+                proximidad = np.asarray(ponderada.toarray())
+            elif medida == "min_condicional":
                 proximidad = comunes / np.maximum(n_i, n_j)
             elif medida == "jaccard":
                 proximidad = comunes / (n_i + n_j - comunes)
@@ -161,8 +221,71 @@ class Contexto:
         capa["dispersion"] = agrupado["wd"].sum() / suma["w"]
         anios = self.corpus.groupby("revista")["anio"]
         capa["anio_min"], capa["anio_max"] = anios.min(), anios.max()
+        capa["exclusivos"] = self.exclusivos.groupby("revista").size().reindex(capa.index).fillna(0).astype(int) \
+            if len(self.exclusivos) else 0
         capa.index.name = "revista"
         return capa.sort_index()
+
+    def exclusivos_de(self, revista, rango=None):
+        """
+        Autores exclusivos de `revista` (todos sus textos de proximidad en ella),
+        ordenados por nº de textos; con `rango`, solo los que tienen textos en
+        esos años, con sus textos del rango.
+        """
+        tabla = self.exclusivos[self.exclusivos["revista"] == revista].copy()
+        if rango and not tabla.empty:
+            textos = self.corpus[(self.corpus["revista"] == revista) & textos_en_rango(self.corpus, rango)]
+            en_rango = textos[textos["autor"].isin(tabla["autor"])].groupby("autor").size()
+            tabla = tabla[tabla["autor"].isin(en_rango.index)].assign(textos=lambda d: d["autor"].map(en_rango).astype(int))
+        tabla = tabla.sort_values(["textos", "autor"], ascending=[False, True], kind="mergesort")
+        return tabla.reset_index(drop=True)
+
+    def disco_exclusivos(self, revista, rango=None):
+        """
+        Posiciones de los exclusivos de `revista` en un disco compacto alrededor
+        de su cuadrado (espiral de Vogel: los de más textos en el centro). Solo
+        para dibujar; no forman parte del mapa.
+        """
+        tabla = self.exclusivos_de(revista, rango)
+        if tabla.empty or revista not in self.capa_revistas.index:
+            return tabla.assign(x=pd.Series(dtype=float), y=pd.Series(dtype=float))
+        k = np.arange(len(tabla))
+        radio = PASO_DISCO * np.sqrt(k + 0.5)
+        angulo = k * ANGULO_AUREO
+        centro = self.capa_revistas.loc[revista]
+        return tabla.assign(x=centro["x"] + radio * np.cos(angulo), y=centro["y"] + radio * np.sin(angulo))
+
+    @cached_property
+    def autores_compartidos(self):
+        """Matriz revista × revista con el nº de autores que publican en ambas (cualquier tipo de texto)."""
+        pares = self.corpus[["autor", "revista"]].drop_duplicates()
+        incidencia = pd.crosstab(pares["autor"], pares["revista"])
+        compartidos = incidencia.T @ incidencia
+        np.fill_diagonal(compartidos.values, 0)
+        return compartidos
+
+    def revistas_cercanas(self, revista, n=5):
+        """
+        Las `n` revistas con más autores en común con `revista`. Empates: por
+        proporción de autores compartidos (Jaccard); si persisten, entran todas
+        las empatadas en el último puesto (puede haber más de `n`).
+        """
+        if revista not in self.autores_compartidos.index or n <= 0:
+            return []
+        compartidos = self.autores_compartidos[revista].drop(revista)
+        compartidos = compartidos[compartidos > 0]
+        autores = self.corpus.groupby("revista")["autor"].nunique()
+        jaccard = compartidos / (autores[compartidos.index] + autores[revista] - compartidos)
+        tabla = pd.DataFrame({"c": compartidos, "j": jaccard.round(9)})
+        tabla = tabla.sort_values(["c", "j"], ascending=False, kind="mergesort")
+        if len(tabla) <= n:
+            return list(tabla.index)
+        ultimo = tuple(tabla.iloc[n - 1])
+        return list(tabla.index[:n]) + [r for r, fila in tabla.iloc[n:].iterrows() if tuple(fila) == ultimo]
+
+    def revistas_activas(self, rango):
+        """Revistas con algún texto en el rango de años."""
+        return set(self.corpus.loc[textos_en_rango(self.corpus, rango), "revista"])
 
     @cached_property
     def centros_revistas(self):

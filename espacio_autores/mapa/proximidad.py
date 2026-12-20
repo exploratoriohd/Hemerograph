@@ -10,6 +10,10 @@ C_AB el nº de unidades que comparten A y B:
   pero P(B|A) baja, así que el mínimo no lo conecta con todo.
 - jaccard: C_AB / (n_A + n_B - C_AB).
 - coseno: C_AB / sqrt(n_A * n_B).
+- newman: proyección ponderada de Newman (2001). Cada unidad k con n_k autores
+  (de los que entran en la proyección) aporta 1 / (n_k - 1) a cada par que
+  comparte: coincidir en una revista pequeña pesa más que en una enorme.
+  No está acotada en [0, 1]: es la suma sobre las unidades compartidas.
 
 Funciones puras (numpy/scipy), sin `st.*`.
 """
@@ -17,7 +21,7 @@ import numpy as np
 import pandas as pd
 from scipy import sparse
 
-MEDIDAS = ("min_condicional", "jaccard", "coseno")
+MEDIDAS = ("newman", "min_condicional", "jaccard", "coseno")
 
 
 def clave_unidad(corpus, unidad="revista"):
@@ -72,7 +76,10 @@ def calcular_proximidad(presencia, medida="min_condicional"):
     i, j, comunes = coocurrencia.row, coocurrencia.col, coocurrencia.data
     n_i, n_j = n_unidades[i], n_unidades[j]
 
-    if medida == "min_condicional":
+    if medida == "newman":
+        ponderada = (presencia @ sparse.diags(pesos_newman(presencia)) @ presencia.T).tocsr()
+        valores = np.asarray(ponderada[i, j]).ravel()
+    elif medida == "min_condicional":
         valores = comunes / np.maximum(n_i, n_j)
     elif medida == "jaccard":
         valores = comunes / (n_i + n_j - comunes)
@@ -81,3 +88,10 @@ def calcular_proximidad(presencia, medida="min_condicional"):
 
     tabla = pd.DataFrame({"i": i.astype(np.int64), "j": j.astype(np.int64), "comunes": comunes.astype(np.int64), "proximidad": valores})
     return tabla.sort_values(["i", "j"], kind="mergesort").reset_index(drop=True)
+
+
+def pesos_newman(presencia):
+    """Peso de cada unidad en la proyección de Newman: 1 / (n_k - 1), y 0 si la unidad tiene menos de dos autores."""
+    autores_por_unidad = np.asarray(sparse.csr_matrix(presencia).sum(axis=0)).ravel()
+    with np.errstate(divide="ignore"):
+        return np.where(autores_por_unidad >= 2, 1.0 / (autores_por_unidad - 1), 0.0)

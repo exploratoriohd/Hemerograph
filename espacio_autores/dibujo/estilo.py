@@ -18,6 +18,14 @@ OKABE_ITO = ["#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "
 GRIS_FONDO = "#d4d4d4"
 GRIS_OTROS = "#8c8c8c"
 GRIS_SIN_DATO = "#e6e6e6"
+# Perfil de impresión (solo matplotlib; la web tiene el suyo en `dibujo/web.py`).
+# Comprobado a tamaño final (85 y 180 mm) en PDF y PNG: las aristas se ven.
+PERFIL_IMPRESION = {
+    "arista_fondo": {"color": "#c9c9c9", "grosor": 0.35, "alfa": 0.6},
+    "arista_encendida": {"color": "#666666", "grosor": 0.5, "alfa": 0.9},
+}
+GRIS_SIN_CLASIFICAR = "#8f8f8f"   # autores encendidos solo con textos sin clasificar (triángulo pequeño)
+ESCALA_SIN_CLASIFICAR = 0.5       # área relativa del triángulo frente al círculo del mismo nº de textos
 COLOR_ARISTA = "#9e9e9e"
 COLOR_TEXTO = "#222222"
 
@@ -64,3 +72,30 @@ def tamano_nodo(valores, maximo=None, minimo_pt2=1.2, maximo_pt2=28.0):
     tope = maximo if maximo is not None else (valores.max() if len(valores) else 1.0)
     tope = tope if tope > 0 else 1.0
     return minimo_pt2 + (maximo_pt2 - minimo_pt2) * np.sqrt(np.clip(valores, 0, None) / tope)
+
+
+# Jerarquía de las revistas sobre el mapa.
+COLOR_REVISTA_SELECCIONADA = "#222222"
+GRIS_REVISTA = "#efefef"          # cuadrado de las demás revistas
+BORDE_REVISTA = "#c4c4c4"
+GRIS_NOMBRE_REVISTA = "#6f6f6f"   # nombre de las revistas cercanas (o de todas, sin selección)
+ALFA_REVISTA_INACTIVA = 0.15      # revistas sin textos en el rango de años
+
+
+def aclarar(color, factor=0.55):
+    """Mezcla `color` con blanco (factor = proporción de blanco): el color claro de los encendidos no característicos."""
+    from matplotlib.colors import to_hex, to_rgb
+    r, g, b = to_rgb(color)
+    return to_hex((r + (1 - r) * factor, g + (1 - g) * factor, b + (1 - b) * factor))
+
+
+def tamano_revista(exclusivos, maximo, minimo_pt=4.0, maximo_pt=11.0):
+    """
+    Lado del cuadrado de una revista (en puntos) según su nº de autores
+    exclusivos: escala acotada (raíz, entre `minimo_pt` y `maximo_pt`), para
+    que una revista con cientos de exclusivos no tape el mapa.
+    """
+    import numpy as np
+    valores = np.asarray(exclusivos, dtype=float)
+    tope = maximo if maximo and maximo > 0 else 1.0
+    return minimo_pt + (maximo_pt - minimo_pt) * np.sqrt(np.clip(valores, 0, None) / tope)

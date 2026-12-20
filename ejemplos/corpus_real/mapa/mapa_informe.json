@@ -1,0 +1,97 @@
+{
+  "aristas_arbol": 179,
+  "aristas_esqueleto": 12735,
+  "autores_colocados_por_traduccion": 198,
+  "autores_corpus": 7425,
+  "autores_exclusivos": 1918,
+  "autores_fuera_del_mapa": 5977,
+  "autores_layout": 1250,
+  "componentes_esqueleto": 1,
+  "comunidades": [
+    {
+      "autores": 523,
+      "comunidad": 0,
+      "decada_mediana": 1920,
+      "pais_principal": "ESP",
+      "revistas_principales": [
+        "La Gaceta Literaria (1944)",
+        "Martín Fierro (772)",
+        "Revista de Avance (729)"
+      ]
+    },
+    {
+      "autores": 371,
+      "comunidad": 1,
+      "decada_mediana": 1900,
+      "pais_principal": "COL",
+      "revistas_principales": [
+        "Sábado Revista Semanal (670)",
+        "Alpha (466)",
+        "Hispania (359)"
+      ]
+    },
+    {
+      "autores": 356,
+      "comunidad": 2,
+      "decada_mediana": 1890,
+      "pais_principal": "ESP",
+      "revistas_principales": [
+        "Revista Azul (720)",
+        "Gente Vieja (573)",
+        "Germinal (342)"
+      ]
+    }
+  ],
+  "esqueleto": {
+    "alfa": 0.05,
+    "aristas": 12735,
+    "aristas_aportadas_por_arbol": 179,
+    "aristas_arbol_por_empates": 116,
+    "aristas_metodo": 12556,
+    "componentes": 1,
+    "componentes_metodo": 64,
+    "componentes_proyeccion": 1,
+    "correccion": "ninguna",
+    "desempates_por_orden": 0,
+    "metodo": "sdsm",
+    "pares_proyeccion": 158259
+  },
+  "grado_medio": 20.376,
+  "huella_corpus": "bcdecef149918cc6",
+  "incremental": false,
+  "modularidad_Q": 0.4578,
+  "n_comunidades": 3,
+  "parametros": {
+    "alfa": 0.05,
+    "comunidades": "leiden",
+    "correccion": "ninguna",
+    "esqueleto": "sdsm",
+    "excluir_exclusivos": true,
+    "iteraciones": 3000,
+    "layout": "fruchterman_reingold",
+    "max_vecinos": 4,
+    "medida": "newman",
+    "min_autores_periodo": 150,
+    "min_textos": 2,
+    "red_comunidades": "proximidad",
+    "resolucion": 0.75,
+    "semilla": 42,
+    "textos_proximidad": "no_traducciones",
+    "umbral": 0.5,
+    "unidad": "revista"
+  },
+  "pares_con_proximidad": 158259,
+  "revistas_con_exclusivos": 67,
+  "tamanos_comunidades": [
+    523,
+    371,
+    356
+  ],
+  "textos_por_tipo": {
+    "desconocido": 22624,
+    "original": 8926,
+    "reproduccion": 0,
+    "traduccion": 1937
+  },
+  "unidades_copresencia": 70
+}

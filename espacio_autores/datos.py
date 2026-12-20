@@ -146,6 +146,50 @@ def es_firma_de_iniciales(nombre):
     return bool(FIRMA_INICIALES.match(str(nombre).strip())) and len(str(nombre).strip()) <= 8
 
 
+# Firmas que probablemente no son personas (redacción, dirección, editorial…), en
+# varias lenguas; se comparan sin tildes y en minúsculas. Solo sirven para
+# proponer candidatos: nada se excluye sin añadirlo a `filtros.anonimos`.
+PATRONES_FIRMA_NO_PERSONAL = {
+    "redacción": r"redac|redakt|redaz|redaccio|schriftleitung",
+    "dirección": r"direcc|direction|direzione|\bdireccio|\bdirector|\bdirectora|\bla direccion",
+    "editorial / editores": r"editor|editrice|herausgeber|verlag|\beditions?\b|\bediciones\b",
+    "nota de la redacción": r"^n\.?\s*(de\s*)?(l[ao]s?\s*)?[rde]\.?\s*$|^n\.?\s*de\s*l[ao]\s*[rd]\.?|^n\.?\s*del\s*e\.?|nota de la",
+    "administración / departamento": r"administra|departament|department|seccion|section|consejo|comite|committee|staff",
+    "anónimo / ilegible": r"anonim|anonym|sin firma|unsigned|unknown|desconocid|ilegible|illegible|unreadable|varios autores",
+}
+
+
+def firmas_no_personales(df, config):
+    """
+    Candidatas a firmas que no son personas, para revisarlas a mano antes de
+    excluirlas (`filtros.anonimos`): firma, nº de textos, revistas, años,
+    patrón que la propone y si ya está excluida. Se calcula sobre el
+    DataFrame normalizado, antes de cualquier filtro.
+    """
+    cols = config["columnas"]
+    autor = df[cols["autor"]].astype("string").str.strip()
+    datos = pd.DataFrame({"firma": autor, "revista": df[cols["revista"]].astype("string").str.strip()})
+    datos["anio"] = _extraer_anio(df[cols["fecha"]]) if cols["fecha"] in df.columns else pd.NA
+    datos = datos[datos["firma"].notna() & (datos["firma"] != "")]
+    excluidas = {_normalizar(a) for a in config["filtros"]["anonimos"]}
+    filas = []
+    for firma, grupo in datos.groupby("firma", sort=True):
+        normal = _normalizar(firma) or ""
+        motivos = [nombre for nombre, patron in PATRONES_FIRMA_NO_PERSONAL.items() if re.search(patron, normal)]
+        if not motivos:
+            continue
+        revistas = grupo["revista"].value_counts()
+        revistas = revistas.sort_index().sort_values(ascending=False, kind="mergesort")
+        filas.append({
+            "firma": firma, "textos": len(grupo), "revistas": "; ".join(f"{r} ({n})" for r, n in revistas.items()),
+            "anio_min": grupo["anio"].min(), "anio_max": grupo["anio"].max(),
+            "motivo": "; ".join(motivos), "ya_excluida": normal in excluidas,
+        })
+    columnas = ["firma", "textos", "revistas", "anio_min", "anio_max", "motivo", "ya_excluida"]
+    tabla = pd.DataFrame(filas, columns=columnas)
+    return tabla.sort_values(["ya_excluida", "textos", "firma"], ascending=[True, False, True], kind="mergesort").reset_index(drop=True)
+
+
 def preparar_corpus(df, config, catalogo=None, df_world=None, df_alias=None):
     """
     Convierte el DataFrame normalizado en la tabla de textos del espacio de autores.

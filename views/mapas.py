@@ -709,4 +709,4 @@ with col_nav1:
     st.page_link("views/dashboard.py", label="**Dashboard Integrado**", icon="📊", use_container_width=True)
 
 with col_nav2:
-    st.page_link("views/redes.py", label="**Espacio de autores**", icon="🕸️", use_container_width=True)
+    st.page_link("views/redes.py", label="**Redes**", icon="🕸️", use_container_width=True)

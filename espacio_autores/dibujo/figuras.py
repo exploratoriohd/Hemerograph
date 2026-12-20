@@ -18,15 +18,22 @@ import pandas as pd
 from matplotlib.patches import Arc, Patch
 
 from espacio_autores.datos import TIPOS_TEXTO
-from espacio_autores.dibujo.estilo import COLOR_TEXTO, GRIS_OTROS, OKABE_ITO, mm_a_pulgadas, tamano_nodo
+from espacio_autores.dibujo.estilo import COLOR_TEXTO, GRIS_OTROS, OKABE_ITO, PERFIL_IMPRESION, mm_a_pulgadas, tamano_nodo
 from espacio_autores.dibujo.mapa_base import (
     dibujar_aristas, dibujar_nodos, preparar_eje, relacion_aspecto, texto_con_halo,
 )
 from espacio_autores.dibujo.rejilla import figura_paneles
-from espacio_autores.dibujo.vista import dibujar_leyenda, dibujar_vista
+from espacio_autores.dibujo.vista import ORDEN_FORMAS, dibujar_leyenda, dibujar_vista
 from espacio_autores.mapa.construir import POSICION_TRADUCCION
 
-ALTO_LEYENDA_MM = 24
+ALTO_LEYENDA_MM = 32
+# Por debajo de este ancho la leyenda parte sus textos en más líneas y necesita más alto.
+ANCHO_ESTRECHO_MM = 120
+ALTO_LEYENDA_ESTRECHA_MM = 44
+
+
+def alto_leyenda(ancho_mm):
+    return ALTO_LEYENDA_ESTRECHA_MM if ancho_mm < ANCHO_ESTRECHO_MM else ALTO_LEYENDA_MM
 PT_A_MM = 25.4 / 72
 
 
@@ -57,41 +64,70 @@ def _titulo_ajustado(eje, texto, tamano_letra, n=None):
     return titulo
 
 
-def _texto_presencia(seleccion):
-    return "Presencia significativa" if seleccion.criterio in ("revista", "pais", "ciudad") and seleccion.tabla is not None else "Presente"
+def titulo_de_vista(titulo, pregunta):
+    """
+    Título de una vista: `False`/`None`/"" = sin título (la pregunta va en el
+    pie); `True` = la pregunta generada; un texto = ese texto (título editado).
+    """
+    if titulo is True:
+        return pregunta
+    if not titulo:
+        return None
+    return str(titulo).strip() or None
 
 
-def figura_vista(contexto, seleccion, ancho_mm=180, color_por="comunidad", tamano_letra=7, titulo=False):
-    """Una selección a ancho completo, con leyenda debajo. Título opcional en forma de pregunta."""
+def _titulo_figura(figura, texto, tamano_letra):
+    """Título de figura arriba a la izquierda (texto editable en el SVG)."""
+    figura.text(0, 1, texto, ha="left", va="top", fontweight="bold", fontsize=tamano_letra + 1, color=COLOR_TEXTO,
+                transform=figura.transFigure, gid="titulo-figura")
+
+
+def figura_vista(contexto, seleccion, ancho_mm=180, color_por="comunidad", tamano_letra=7, titulo=False,
+                 mostrar_exclusivos=False, n_cercanas=5, mostrar_revistas=True):
+    """
+    Una selección a ancho completo, con leyenda debajo. El título es opcional
+    (en impresión la pregunta suele ir en el pie): ver `titulo_de_vista`.
+    """
+    titulo = titulo_de_vista(titulo, seleccion.pregunta)
     aspecto = relacion_aspecto(contexto.mapa.coordenadas)
     figura, ejes, eje_leyenda = figura_paneles(
-        1, 1, ancho_mm, aspecto, alto_titulo_panel_mm=6 if titulo else 1, alto_leyenda_mm=ALTO_LEYENDA_MM,
+        1, 1, ancho_mm, aspecto, alto_titulo_panel_mm=1, alto_titulo_mm=6 if titulo else 0, alto_leyenda_mm=alto_leyenda(ancho_mm),
     )
-    info = dibujar_vista(ejes[0], contexto, seleccion, color_por, tamano_letra=tamano_letra - 1)
+    info = dibujar_vista(ejes[0], contexto, seleccion, color_por, tamano_letra=tamano_letra - 1,
+                         mostrar_exclusivos=mostrar_exclusivos, n_cercanas=n_cercanas, mostrar_revistas=mostrar_revistas)
     if titulo:
-        ejes[0].set_title(seleccion.pregunta, loc="left", fontweight="bold", pad=3)
-    dibujar_leyenda(eje_leyenda, info, seleccion.etiqueta_tamano, _texto_presencia(seleccion))
+        _titulo_figura(figura, titulo, tamano_letra)
+    dibujar_leyenda(eje_leyenda, info, seleccion.etiqueta_tamano)
     return figura
 
 
 def figura_paneles_selecciones(contexto, selecciones, titulos, ancho_mm=180, columnas=3, color_por="comunidad",
-                               tamano_letra=7, n_etiquetas=6):
+                               tamano_letra=7, n_etiquetas=6, mostrar_revistas=True, contextos=None, titulo_figura=None):
     """
-    Small multiples (Fig. B y C): un panel por selección, misma escala de
-    tamaño en todos los paneles para que sean comparables.
+    Small multiples (Fig. B y C, y rangos de años): un panel por selección,
+    misma escala de tamaño en todos los paneles para que sean comparables.
+    `contextos`: un contexto por panel (mapas de periodo); por defecto, el mismo.
+    `titulo_figura`: título común encima de los paneles (opcional).
     """
     aspecto = relacion_aspecto(contexto.mapa.coordenadas)
     figura, ejes, eje_leyenda = figura_paneles(
-        len(selecciones), columnas, ancho_mm, aspecto, alto_titulo_panel_mm=7.5, alto_leyenda_mm=ALTO_LEYENDA_MM,
+        len(selecciones), columnas, ancho_mm, aspecto, alto_titulo_panel_mm=7.5, alto_leyenda_mm=alto_leyenda(ancho_mm),
+        alto_titulo_mm=6 if titulo_figura else 0,
     )
+    if titulo_figura:
+        _titulo_figura(figura, titulo_figura, tamano_letra)
     maximos = [s.nodos["tamano"].max() for s in selecciones if s.nodos is not None and not s.nodos.empty]
     escala = float(max(maximos)) if maximos else 1.0
     formas, entradas = [], {}
-    for eje, seleccion, titulo in zip(ejes, selecciones, titulos):
+    union = {"caracteristicos": False, "no_caracteristicos": False, "revistas": False, "exclusivos": False}
+    contextos = contextos or [contexto] * len(selecciones)
+    for eje, seleccion, titulo, contexto_panel in zip(ejes, selecciones, titulos, contextos):
         if seleccion.nodos is not None and not seleccion.nodos.empty:
             seleccion.nodos["etiqueta"] = seleccion.nodos.index < n_etiquetas
-        info = dibujar_vista(eje, contexto, seleccion, color_por, escala_max=escala, tamano_letra=max(6.0, tamano_letra - 1),
-                             max_pt2=18.0)
+        info = dibujar_vista(eje, contexto_panel, seleccion, color_por, escala_max=escala, tamano_letra=max(6.0, tamano_letra - 1),
+                             max_pt2=18.0, mostrar_revistas=mostrar_revistas, n_cercanas=3)
+        for clave in union:
+            union[clave] = union[clave] or bool(info.get(clave))
         n = 0 if seleccion.nodos is None else len(seleccion.nodos)
         # El nº de encendidos va en el título: dentro del panel lo tapaban los rótulos.
         _titulo_ajustado(eje, titulo, tamano_letra, n=n)
@@ -102,8 +138,16 @@ def figura_paneles_selecciones(contexto, selecciones, titulos, ancho_mm=180, col
         formas += [f for f in info["formas"] if f not in formas]
         for nombre, color in info["entradas"]:
             entradas.setdefault(nombre, color)
-    dibujar_leyenda(eje_leyenda, {"formas": formas, "entradas": _unir_entradas(entradas), "escala_max": escala},
-                    selecciones[0].etiqueta_tamano, _texto_presencia(selecciones[0]), max_pt2=18.0)
+    # Una sola leyenda para todos los paneles: si los rangos de años difieren, el texto no nombra ninguno.
+    criterio, etiqueta = selecciones[0].criterio_presencia, selecciones[0].etiqueta_tamano
+    rangos = {getattr(sel, "rango", None) for sel in selecciones}
+    rango = getattr(selecciones[0], "rango", None)
+    if len(rangos) > 1 and rango:
+        quitar = lambda texto: texto.replace(f"entre {int(rango[0])} y {int(rango[1])}", "en el rango del panel") if texto else texto
+        criterio, etiqueta = (tuple(quitar(t) for t in criterio) if criterio else criterio), quitar(etiqueta)
+    dibujar_leyenda(eje_leyenda, {"formas": [f for f in ORDEN_FORMAS if f in formas], "entradas": _unir_entradas(entradas),
+                                  "escala_max": escala, "criterio_presencia": criterio, **union},
+                    etiqueta, max_pt2=18.0)
     return figura
 
 
@@ -128,7 +172,8 @@ def figura_mapa_general(contexto, ancho_mm=180, tamano_letra=7):
     figura, ejes, _ = figura_paneles(1, 1, ancho_mm, aspecto, alto_titulo_panel_mm=1)
     eje = ejes[0]
     preparar_eje(eje, coords)
-    dibujar_aristas(eje, coords, contexto.aristas, alfa=0.08, grosor=0.15)
+    fondo = PERFIL_IMPRESION["arista_fondo"]
+    dibujar_aristas(eje, coords, contexto.aristas, alfa=fondo["alfa"], grosor=fondo["grosor"], color=fondo["color"])
     orden = coords.sort_values(["textos", "autor"], ascending=[False, True], kind="mergesort")
     colores = [contexto.colores_comunidad[int(c)] for c in orden["comunidad"]]
     tamanos = tamano_nodo(orden["textos"], maximo=coords["textos"].max(), minimo_pt2=1.0, maximo_pt2=26)

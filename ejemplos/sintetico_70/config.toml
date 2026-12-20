@@ -1,0 +1,22 @@
+# Configuración de ejemplo (corpus sintético). Solo hace falta poner lo que cambia
+# respecto a espacio_autores/config.py; las rutas son relativas a la carpeta del repo.
+[datos]
+corpus = "ejemplos/sintetico_70/corpus.csv"
+catalogo_revistas = "ejemplos/sintetico_70/catalogo_revistas.csv"
+salida = "ejemplos/sintetico_70"
+
+[mapa]
+textos_proximidad = "no_traducciones"   # originales + sin clasificar (fuera solo las traducciones) · "originales" · "todos"
+medida = "newman"                       # o "min_condicional", "jaccard", "coseno"
+min_textos = 2
+excluir_exclusivos = true               # autores de una sola revista fuera del layout
+esqueleto = "sdsm"                      # o "disparidad", "umbral" (regla anterior)
+alfa = 0.05
+
+[validacion]
+alfas = [0.01, 0.05, 0.1]
+
+[figura]
+ancho_mm = 180
+fuente = "DejaVu Sans"
+tamano_letra = 7

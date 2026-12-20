@@ -22,13 +22,13 @@ def _metadatos(formato):
     return {"Software": "hemerograph"}
 
 
-def figura_a_bytes(figura, formato="png", dpi=300):
+def figura_a_bytes(figura, formato="png", dpi=600):
     memoria = io.BytesIO()
     figura.savefig(memoria, format=formato, dpi=dpi, metadata=_metadatos(formato))
     return memoria.getvalue()
 
 
-def guardar_figura(figura, ruta_sin_extension, formatos=FORMATOS, dpi=300):
+def guardar_figura(figura, ruta_sin_extension, formatos=FORMATOS, dpi=600):
     """
     Guarda `figura` en cada formato de `formatos`.
 

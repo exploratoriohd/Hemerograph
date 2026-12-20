@@ -5,10 +5,13 @@ distintas del espacio.
 
 Criterios combinables (cada uno se convierte en percentil entre los
 candidatos y la puntuación es la media de los percentiles elegidos):
-    participacion   coeficiente de Guimerà–Amaral respecto a las comunidades
+    participacion   coeficiente de participación de Guimerà–Amaral respecto a las comunidades
     paises          nº de países distintos de las revistas en que publica
     decadas         nº de décadas distintas con textos
-    intermediacion  betweenness en el esqueleto
+    intermediacion  betweenness en la proyección ponderada completa
+
+La tabla incluye además el grado dentro de la comunidad (z) y el rol de
+Guimerà–Amaral (R1–R7), calculados al construir el mapa.
 
 Los traductores se evalúan con las revistas y décadas de sus traducciones;
 la participación y la intermediación solo existen si además son autores del
@@ -21,9 +24,15 @@ Funciones puras, sin `st.*`.
 import numpy as np
 import pandas as pd
 
+from espacio_autores.mapa.comunidades import ROLES_GA
 from espacio_autores.mapa.construir import POSICION_LAYOUT
 
 CRITERIOS_MEDIADORES = ("participacion", "paises", "decadas", "intermediacion")
+
+
+def _texto_rol(rol):
+    """'R3' -> 'R3 · conector no central' (roles de Guimerà–Amaral)."""
+    return f"{rol} · {ROLES_GA[rol]}" if rol in ROLES_GA else ""
 
 
 def _instituciones(contexto):
@@ -48,6 +57,8 @@ def tabla_candidatos(contexto, min_textos=5, incluir_traductores=True):
         "en_mapa": True,
         "textos": candidatos["textos"].astype(int).values,
         "participacion": candidatos["participacion"].values,
+        "z_comunidad": candidatos["z_comunidad"].values if "z_comunidad" in candidatos.columns else np.nan,
+        "rol": candidatos["rol"].map(_texto_rol).values if "rol" in candidatos.columns else "",
         "intermediacion": candidatos["intermediacion"].values,
         "paises": agrupado["pais_revista"].nunique().reindex(candidatos.index).fillna(0).astype(int).values,
         "decadas": agrupado["decada"].nunique().reindex(candidatos.index).fillna(0).astype(int).values,
@@ -78,6 +89,8 @@ def tabla_candidatos(contexto, min_textos=5, incluir_traductores=True):
             en_coords = nuevos["autor"].isin(contexto.coordenadas.index)
             nuevos["en_mapa"] = en_coords.values
             nuevos["participacion"] = np.nan
+            nuevos["z_comunidad"] = np.nan
+            nuevos["rol"] = ""
             nuevos["intermediacion"] = np.nan
             nuevos["comunidad"] = [int(contexto.coordenadas.at[a, "comunidad"]) if a in contexto.coordenadas.index else -1 for a in nuevos["autor"]]
             tabla = pd.concat([tabla, nuevos[tabla.columns]], ignore_index=True)
