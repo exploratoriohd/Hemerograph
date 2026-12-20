@@ -204,8 +204,8 @@ def test_capa_revistas_centro_ponderado_y_dispersion(contexto):
 
 
 def test_figura_web_jerarquia_de_revistas(contexto):
-    from espacio_autores.dibujo.estilo import COLOR_REVISTA_SELECCIONADA, GRIS_REVISTA
-    from espacio_autores.dibujo.web import figura_web
+    from espacio_autores.dibujo.estilo import COLOR_REVISTA_SELECCIONADA
+    from espacio_autores.dibujo.web import FONDO_WEB, RELLENO_REVISTA_WEB, figura_web
     sel = por_revista(contexto, "R1", modo="simple")
     sin_capa = figura_web(contexto, sel, mostrar_revistas=False)
     con_capa = figura_web(contexto, sel, n_cercanas=1)
@@ -213,7 +213,11 @@ def test_figura_web_jerarquia_de_revistas(contexto):
     assert not [a for a in sin_capa.layout.annotations if (a.name or "").startswith("revista:")]
     otras = [t for t in con_capa.data if t.name == "Revistas"][0]
     destacada = [t for t in con_capa.data if t.name == "Revista seleccionada"][0]
-    assert list(otras.marker.color) == [GRIS_REVISTA] * 3 and list(destacada.marker.color) == [COLOR_REVISTA_SELECCIONADA]
+    assert list(otras.marker.color) == [RELLENO_REVISTA_WEB] * 3 and list(destacada.marker.color) == [COLOR_REVISTA_SELECCIONADA]
+    # Sin fondo propio (sigue al tema claro u oscuro de Streamlit) y rótulos sin color fijo, con halo automático.
+    assert con_capa.layout.paper_bgcolor == FONDO_WEB and con_capa.layout.plot_bgcolor == FONDO_WEB
+    nombre_r1 = [a for a in con_capa.layout.annotations if a.name == "revista:R1"][0]
+    assert nombre_r1.font.color is None and nombre_r1.font.shadow == "auto" and nombre_r1.bgcolor is None
     # La seleccionada va encima de los autores (traza posterior) y con nombre en negrita; solo la más cercana
     # (R2, que comparte los 8 G1 y Puente) lleva además nombre, en gris.
     nombres = [t.name for t in con_capa.data]

@@ -699,7 +699,7 @@ def crear_grafico_barras_apiladas_h(df_datos, col_x, col_y, col_color, titulo, l
     return aplicar_estilo_legible(fig)
 
 
-def crear_grafico_pictograma(datos, escala=100, columnas_grid=6, color_relleno='#1f77b4', color_vacio='#d9d9d9', titulo=None, subtitulo=None):
+def crear_grafico_pictograma(datos, escala=100, columnas_grid=6, color_relleno='#1f77b4', color_vacio='rgba(128,128,128,0.3)', titulo=None, subtitulo=None):
     """
     Crea un gráfico de pictogramas (waffle chart) para comparar magnitudes absolutas
     entre categorías: cada punto representa `escala` unidades, y todas las categorías
@@ -710,7 +710,8 @@ def crear_grafico_pictograma(datos, escala=100, columnas_grid=6, color_relleno='
         escala (int): Número de unidades que representa cada punto.
         columnas_grid (int): Número de columnas de la cuadrícula de puntos por categoría.
         color_relleno (str): Color de los puntos "llenos".
-        color_vacio (str): Color de los puntos "vacíos".
+        color_vacio (str): Color de los puntos "vacíos". Por defecto, gris semitransparente: sobre fondo
+                           claro equivale a #d9d9d9 y también se ve sobre el fondo del modo oscuro.
         titulo (str): Título a usar. Si es None, se calcula uno automático
                        ("Resumen general del corpus (...)"); pasar "" para no
                        mostrar ningún título.
@@ -749,7 +750,7 @@ def crear_grafico_pictograma(datos, escala=100, columnas_grid=6, color_relleno='
             x=xs,
             y=ys,
             mode='markers',
-            marker=dict(symbol='square', size=13, color=colores, line=dict(width=0.5, color='white')),
+            marker=dict(symbol='square', size=13, color=colores, line=dict(width=0)),
             text=[f"{categoria}: {valor:,}".replace(',', '.')] * total_puntos,
             hoverinfo='text',
             showlegend=False,
@@ -768,7 +769,7 @@ def crear_grafico_pictograma(datos, escala=100, columnas_grid=6, color_relleno='
         title=construir_titulo_figura(titulo, subtitulo),
         height=450,
         margin=dict(t=80, b=40),
-        plot_bgcolor='white',
+        # Sin color de fondo propio: así sigue al tema de Streamlit (claro u oscuro), como los demás gráficos.
     )
 
     return fig
