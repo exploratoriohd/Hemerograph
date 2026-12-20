@@ -25,10 +25,10 @@ import plotly.graph_objects as go
 
 from espacio_autores.dibujo.rotulos import DISTANCIA_ROTULO_PX, colocar_rotulos
 from espacio_autores.dibujo.estilo import (
-    BORDE_REVISTA, COLOR_TEXTO, ESCALA_SIN_CLASIFICAR, GRIS_FONDO, GRIS_REVISTA, GRIS_SIN_CLASIFICAR, aclarar,
+    BORDE_REVISTA, ESCALA_SIN_CLASIFICAR, GRIS_REVISTA, GRIS_SIN_CLASIFICAR, aclarar,
 )
 from espacio_autores.dibujo.vista import (
-    COLOR_EXCLUSIVOS, ORDEN_FORMAS, TEXTO_FORMA, colores_nodos, entradas_leyenda, estilo_revistas,
+    ORDEN_FORMAS, TEXTO_FORMA, colores_nodos, entradas_leyenda, estilo_revistas,
 )
 from espacio_autores.mapa.comunidades import ROLES_GA
 from espacio_autores.mapa.construir import POSICION_LAYOUT, POSICION_TRADUCCION
@@ -130,10 +130,22 @@ def _anadir_revistas(figura, estilo, solo_destacada=False):
     figura.add_trace(go.Scattergl(
         x=capa["x"], y=capa["y"], mode="markers", showlegend=False,
         name="Revista seleccionada" if solo_destacada else "Revistas",
-        marker=dict(symbol="square", size=_lado_px(capa["lado"]), color=capa["relleno"].tolist(), opacity=capa["alfa"].tolist(),
+        marker=dict(symbol="square", size=_lado_px(capa["lado"]), opacity=capa["alfa"].tolist(),
+                    color=[RELLENO_REVISTA_WEB if c == GRIS_REVISTA else c for c in capa["relleno"]],
                     line=dict(color="white" if solo_destacada else BORDE_REVISTA, width=1.5 if solo_destacada else 1)),
         customdata=datos, hovertemplate=PLANTILLA_TOOLTIP_REVISTA,
     ))
+
+
+# Colores de la web que funcionan sobre fondo claro y oscuro. Streamlit 1.42 no dice qué tema está activo, así
+# que la figura no fija fondo (sigue al tema) y los textos sin color propio toman el del tema; `shadow="auto"`
+# les pone un halo del color contrario para leerlos sobre aristas y nodos.
+FONDO_WEB = "rgba(0,0,0,0)"
+GRIS_NEUTRO = "#8c8c8c"     # nombres de revistas no seleccionadas, líneas guía, anillos, exclusivos
+# Autores no presentes: sobre blanco equivale a GRIS_FONDO (#d4d4d4); sobre el fondo oscuro, un gris tenue
+# (con #d4d4d4 opaco, el fondo se veía casi blanco y tapaba a los encendidos).
+FONDO_NODOS_WEB = "rgba(150,150,150,0.41)"
+RELLENO_REVISTA_WEB = "rgba(150,150,150,0.2)"   # cuadrado de las demás revistas: casi #efefef en claro, gris tenue en oscuro
 
 
 def _nombres_revistas(figura, estilo):
@@ -143,8 +155,9 @@ def _nombres_revistas(figura, estilo):
         figura.add_annotation(
             x=fila["x"], y=fila["y"], text=f"<b>{texto}</b>" if destacada else texto, showarrow=False,
             yshift=-(float(_lado_px(fila["lado"])) / 2 + (9 if destacada else 7)),
-            font=dict(size=LETRA_REVISTA_DESTACADA if destacada else LETRA_REVISTA, color=fila["color_rotulo"]),
-            bgcolor="rgba(255,255,255,0.8)", borderpad=1, name=f"revista:{revista}",
+            font=dict(size=LETRA_REVISTA_DESTACADA if destacada else LETRA_REVISTA, color=None if destacada else GRIS_NEUTRO,
+                      shadow="auto"),
+            borderpad=1, name=f"revista:{revista}",
         )
 
 
@@ -191,9 +204,9 @@ def _rotulos_autores(figura, rotulados, coords, estilo, revista, alto, ancho_px=
     centros = colocar_rotulos(anclas, cajas, obstaculos, distancia=DISTANCIA_ROTULO_PX, referencia=referencia)
     for (_, fila), ancla, centro in zip(rotulados.iterrows(), anclas, centros):
         figura.add_annotation(
-            x=fila["x"], y=fila["y"], text=fila["autor"], showarrow=True, arrowhead=0, arrowwidth=0.8, arrowcolor="#666666",
+            x=fila["x"], y=fila["y"], text=fila["autor"], showarrow=True, arrowhead=0, arrowwidth=0.8, arrowcolor=GRIS_NEUTRO,
             ax=float(centro[0] - ancla[0]), ay=float(centro[1] - ancla[1]), xanchor="center", yanchor="middle",
-            font=dict(size=LETRA_AUTOR, color=COLOR_TEXTO), bgcolor="rgba(255,255,255,0.85)", borderpad=1,
+            font=dict(size=LETRA_AUTOR, shadow="auto"), borderpad=1,
             name=f"autor:{fila['autor']}",
         )
 
@@ -202,13 +215,13 @@ def _leyendas(figura, bloques):
     """Tres leyendas de Plotly: tipo de texto (legend), comunidad (legend2) y presencia (legend3)."""
     for clave, texto in bloques["Tipo de texto"]:
         if clave == "no_presente":
-            marcador = dict(color=GRIS_FONDO, size=5, symbol="circle")
+            marcador = dict(color=FONDO_NODOS_WEB, size=5, symbol="circle")
         elif clave == FORMA_DESCONOCIDO:
             marcador = dict(color=GRIS_SIN_CLASIFICAR, size=7, symbol=SIMBOLO_LEYENDA[clave], line=dict(color="white", width=0.6))
         else:
             abierto = clave in (FORMA_TRADUCCION, FORMA_AMBOS)
-            marcador = dict(color="#555555", size=10, symbol=SIMBOLO_LEYENDA[clave],
-                            line=dict(color="#555555" if abierto else "white", width=1.5 if abierto else 0.8))
+            marcador = dict(color=GRIS_NEUTRO, size=10, symbol=SIMBOLO_LEYENDA[clave],
+                            line=dict(color=GRIS_NEUTRO if abierto else "white", width=1.5 if abierto else 0.8))
         figura.add_trace(go.Scattergl(x=[None], y=[None], mode="markers", name=texto, marker=marcador, legend="legend",
                                       legendgroup="tipo", legendgrouptitle_text="Tipo de texto", hoverinfo="skip"))
     for nombre, color in bloques["Comunidad"]:
@@ -217,11 +230,11 @@ def _leyendas(figura, bloques):
                                       hoverinfo="skip"))
     for clave, texto in bloques["Presencia"]:
         if clave in ("pleno", "claro"):
-            marcador = dict(color="#555555" if clave == "pleno" else aclarar("#555555"), size=10)
+            marcador = dict(color=GRIS_NEUTRO if clave == "pleno" else aclarar(GRIS_NEUTRO), size=10)
         elif clave == "revista":
             marcador = dict(color=GRIS_REVISTA, size=10, symbol="square", line=dict(color=BORDE_REVISTA, width=1))
         else:
-            marcador = dict(color=COLOR_EXCLUSIVOS, size=4)
+            marcador = dict(color=GRIS_NEUTRO, size=4)
         figura.add_trace(go.Scattergl(x=[None], y=[None], mode="markers", name=texto, marker=marcador, legend="legend3",
                                       legendgroup="presencia", legendgrouptitle_text="Presencia y revistas", hoverinfo="skip"))
 
@@ -247,7 +260,7 @@ def figura_web(contexto, seleccion, relatedness=None, color_por="comunidad", alt
     rel = [f"{relatedness.get(a):.3f}" if relatedness is not None and a in relatedness.index else "—" for a in fondo["autor"]]
     figura.add_trace(go.Scattergl(
         x=fondo["x"], y=fondo["y"], mode="markers", name="No presente", showlegend=False,
-        marker=dict(color=GRIS_FONDO, size=4, line=dict(width=0)),
+        marker=dict(color=FONDO_NODOS_WEB, size=4, line=dict(width=0)),
         customdata=_datos_tooltip(contexto, fondo["autor"].tolist(), relatedness=rel,
                                   estado=["solo traducido · no presente" if p == POSICION_TRADUCCION else "no presente" for p in fondo["posicion"]]),
         hovertemplate=PLANTILLA_TOOLTIP,
@@ -264,7 +277,7 @@ def figura_web(contexto, seleccion, relatedness=None, color_por="comunidad", alt
         if len(disco):
             figura.add_trace(go.Scattergl(
                 x=disco["x"], y=disco["y"], mode="markers", showlegend=False, name="Autores exclusivos",
-                marker=dict(color=COLOR_EXCLUSIVOS, size=4), customdata=np.array(list(zip(disco["autor"], disco["textos"])), dtype=object),
+                marker=dict(color=GRIS_NEUTRO, size=4), customdata=np.array(list(zip(disco["autor"], disco["textos"])), dtype=object),
                 hovertemplate="<b>%{customdata[0]}</b><br>Textos: %{customdata[1]}<extra>exclusivo de " + str(revista) + "</extra>",
             ))
             info["exclusivos"] = True
@@ -298,7 +311,7 @@ def figura_web(contexto, seleccion, relatedness=None, color_por="comunidad", alt
                                           marker=marcador, customdata=datos, hovertemplate=PLANTILLA_TOOLTIP))
             if forma == FORMA_AMBOS:  # anillo exterior oscuro, separado del círculo
                 figura.add_trace(go.Scattergl(x=sub["x"], y=sub["y"], mode="markers", showlegend=False, hoverinfo="skip",
-                                              marker=dict(color=COLOR_TEXTO, size=sub["_px"] * 1.6 + 2, symbol="circle-open",
+                                              marker=dict(color=GRIS_NEUTRO, size=sub["_px"] * 1.6 + 2, symbol="circle-open",
                                                           line=dict(width=1.2))))
         info.update({"formas": [f for f in ORDEN_FORMAS if (nodos["forma"] == f).any()], "entradas": entradas,
                      "caracteristicos": bool(caracteristico.any()), "no_caracteristicos": bool((~caracteristico).any())})
@@ -326,8 +339,8 @@ def _maquetar(figura, alto, titulo=None):
                    bgcolor="rgba(255,255,255,0)")
     figura.update_layout(
         height=alto + (ALTO_TITULO_PX if titulo else 0), margin=dict(l=0, r=0, t=10 + (ALTO_TITULO_PX if titulo else 0), b=170),
-        title=dict(text=titulo or "", x=0, xanchor="left", y=1, yanchor="top", pad=dict(t=8), font=dict(size=18, color=COLOR_TEXTO)),
-        plot_bgcolor="white", paper_bgcolor="white",
+        title=dict(text=titulo or "", x=0, xanchor="left", y=1, yanchor="top", pad=dict(t=8), font=dict(size=18)),
+        plot_bgcolor=FONDO_WEB, paper_bgcolor=FONDO_WEB,
         legend={**leyenda, "x": 0.0}, legend2={**leyenda, "x": 0.22}, legend3={**leyenda, "x": 0.58},
         xaxis=dict(visible=False), yaxis=dict(visible=False, scaleanchor="x", scaleratio=1),
         hoverlabel=dict(align="left"), dragmode="pan",
